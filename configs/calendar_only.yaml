@@ -1,0 +1,44 @@
+# Diagnostic ablation: train with ONLY the deterministic calendar features.
+# Drops `load_scaled` from the input window so the LSTM cannot use lag history.
+# If MAPE stays close to the full-feature baseline (~4.7%), the model has been
+# relying on calendar features all along and the LSTM is reducing to a fancy
+# time-of-week lookup.
+run_name: calendar_only
+tags: [ablation, diagnostic]
+seed: 42
+
+# Same architecture as baseline (apples-to-apples)
+hidden_dim: 128
+n_layers: 2
+dropout: 0.0
+input_seq_len: 168
+forecast_horizon: 24
+
+# Training
+optimizer: adamw
+learning_rate: 0.001
+weight_decay: 0.00001
+lr_scheduler: plateau
+lr_scheduler_factor: 0.5
+lr_scheduler_patience: 3
+batch_size: 128
+n_epochs: 50
+early_stopping_patience: 7
+gradient_clip_norm: 1.0
+loss_function: mse
+
+dataloader_num_workers: 4
+
+# Drop load_scaled from input — calendar features only
+input_features:
+  - hour_sin
+  - hour_cos
+  - dow_sin
+  - dow_cos
+  - month_sin
+  - month_cos
+  - is_holiday
+
+train_start: "2015-01-01"
+train_end: "2023-01-01"
+val_end: "2024-01-01"

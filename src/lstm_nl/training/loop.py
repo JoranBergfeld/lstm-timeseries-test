@@ -92,10 +92,19 @@ def train_one_run(
     val_feats = build_features(val_raw, scaler=scaler)
     test_feats = build_features(test_raw, scaler=scaler)
 
-    train_ds = LoadWindowDataset(train_feats, input_seq_len=cfg.input_seq_len, forecast_horizon=cfg.forecast_horizon)
-    val_ds = LoadWindowDataset(val_feats, input_seq_len=cfg.input_seq_len, forecast_horizon=cfg.forecast_horizon)
-    test_ds = LoadWindowDataset(test_feats, input_seq_len=cfg.input_seq_len, forecast_horizon=cfg.forecast_horizon)
-    log.info("Windows  train=%d  val=%d  test=%d", len(train_ds), len(val_ds), len(test_ds))
+    ds_kwargs = dict(
+        input_seq_len=cfg.input_seq_len,
+        forecast_horizon=cfg.forecast_horizon,
+        input_columns=cfg.input_features,
+    )
+    train_ds = LoadWindowDataset(train_feats, **ds_kwargs)
+    val_ds = LoadWindowDataset(val_feats, **ds_kwargs)
+    test_ds = LoadWindowDataset(test_feats, **ds_kwargs)
+    log.info(
+        "Windows  train=%d  val=%d  test=%d  input_dim=%d (features=%s)",
+        len(train_ds), len(val_ds), len(test_ds), train_ds.input_dim,
+        train_ds.input_columns,
+    )
 
     # DataLoader parallelism: workers prepare batches in background while the
     # main process runs the model. persistent_workers keeps them alive between
@@ -112,7 +121,7 @@ def train_one_run(
 
     # --- Model ---
     model = LSTMForecaster(
-        input_dim=train_feats.shape[1],
+        input_dim=train_ds.input_dim,
         hidden_dim=cfg.hidden_dim,
         n_layers=cfg.n_layers,
         forecast_horizon=cfg.forecast_horizon,
