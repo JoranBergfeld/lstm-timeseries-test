@@ -38,8 +38,13 @@ WEATHER_COLUMNS: list[str] = [
 ]
 
 # Features built without external data (calendar + daylight + load).
+# `baseline_scaled` is the same-hour-of-week trailing-mean load expressed in
+# z-scored space; it's always present as an input feature when build_features
+# is given a baseline series. If no baseline series is passed, this column is
+# filled with zeros (no-op feature) so output shape stays canonical.
 BASE_FEATURE_COLUMNS: list[str] = [
     "load_scaled",
+    "baseline_scaled",
     "hour_sin", "hour_cos",
     "dow_sin", "dow_cos",
     "month_sin", "month_cos",
@@ -208,15 +213,25 @@ def build_features(
     *,
     scaler: Scaler,
     weather: pd.DataFrame | None = None,
+    baseline: pd.Series | None = None,
+    predict_deviations: bool = False,
 ) -> pd.DataFrame:
     """Compute model-input features from hourly NL load.
 
-    Returns BASE_FEATURE_COLUMNS (9 cols) when weather is None,
-    FEATURE_COLUMNS (14 cols) when weather is provided.
+    Returns BASE_FEATURE_COLUMNS (10 cols) when weather is None,
+    FEATURE_COLUMNS (15 cols) when weather is provided.
 
-    The weather DataFrame must have a tz-aware index (UTC) and contain all
-    columns in WEATHER_COLUMNS. It is reindexed onto `df`'s index — missing
-    timestamps become NaN, which downstream Dataset windowing will skip.
+    Weather: tz-aware UTC DataFrame with WEATHER_COLUMNS, reindexed onto df's
+    index — missing timestamps become NaN (Dataset windowing skips them).
+
+    Baseline: optional same-hour-of-week trailing-mean load series (use
+    lstm_nl.data.seasonal_baseline.compute_hourofweek_baseline). When provided:
+      - `baseline_scaled = (baseline - load_mean) / load_std` is added as a feature.
+      - If `predict_deviations=True`, `load_scaled = (load - baseline) / load_std`
+        so the model's target becomes the deviation from baseline.
+      - If `predict_deviations=False`, `load_scaled` is the standard z-score
+        and baseline_scaled simply enriches inputs.
+    When None: baseline_scaled is filled with zeros (no-op feature).
 
     All continuous features are standardized via `scaler`. The scaler must have
     been fit on the training split for these columns (use fit_scaler_for_training).
@@ -225,6 +240,8 @@ def build_features(
         raise ValueError("index must be tz-aware (UTC)")
     if "load" not in df.columns:
         raise ValueError("expected a 'load' column")
+    if predict_deviations and baseline is None:
+        raise ValueError("predict_deviations=True requires a baseline series")
 
     # Use Dutch local time for calendar/holiday/daylight (people live on local time).
     local = df.index.tz_convert("Europe/Amsterdam")
@@ -237,11 +254,28 @@ def build_features(
     is_holiday = np.array([1 if d in nl_holidays else 0 for d in local.date], dtype=np.int8)
 
     raw_load = df["load"].to_numpy(dtype=float)
-    load_scaled = scaler.transform("load", raw_load)
     daylight = scaler.transform("daylight_hours", _daylight_hours(local))
+
+    if baseline is not None:
+        if baseline.index.tz is None:
+            raise ValueError("baseline index must be tz-aware")
+        baseline_aligned = baseline.reindex(df.index).to_numpy(dtype=float)
+        # baseline_scaled uses load stats so it lives on the same scale as load_scaled
+        baseline_scaled = (baseline_aligned - scaler.load_mean) / scaler.load_std
+        if predict_deviations:
+            # Target becomes deviation from baseline (still scaled by load_std).
+            # Missing-baseline rows become NaN here, which downstream Dataset
+            # NaN-skip logic will exclude from training windows.
+            load_scaled = (raw_load - baseline_aligned) / scaler.load_std
+        else:
+            load_scaled = scaler.transform("load", raw_load)
+    else:
+        baseline_scaled = np.zeros_like(raw_load)
+        load_scaled = scaler.transform("load", raw_load)
 
     cols: dict[str, np.ndarray] = {
         "load_scaled": load_scaled,
+        "baseline_scaled": baseline_scaled,
         "hour_sin": hour_sin,
         "hour_cos": hour_cos,
         "dow_sin": dow_sin,

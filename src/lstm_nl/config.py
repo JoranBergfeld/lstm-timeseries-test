@@ -76,6 +76,16 @@ class Config(BaseModel, extra="forbid"):
     # Standard values: 0.1–0.4 (smaller = closer to no mixing).
     mixup_alpha: float = 0.0
 
+    # --- Seasonal-baseline / deviation prediction ---
+    # When True, the model predicts deviations from a deterministic
+    # same-hour-of-week trailing-N-week mean rather than absolute load.
+    # This frees model capacity from re-discovering calendar patterns and
+    # focuses it on the predictable residual (weather, anomalies, etc.).
+    # Setting predict_deviations=True without setting baseline_n_weeks raises.
+    # Default 0 means "no baseline computed" — keeps prior runs unchanged.
+    predict_deviations: bool = False
+    baseline_n_weeks: int = 0
+
     # Data split (ISO dates, inclusive starts, exclusive ends)
     train_start: str = "2015-01-01"
     train_end: str = "2023-01-01"

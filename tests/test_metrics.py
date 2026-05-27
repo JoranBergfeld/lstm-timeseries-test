@@ -58,3 +58,30 @@ def test_compute_metrics_returns_full_dict():
     assert out["rmse"] == pytest.approx(50.0)
     assert out["mape"] == pytest.approx(50.0 / 1050.0)
     assert len(out["per_horizon_mae"]) == 24
+
+
+def test_inverse_scale_load_with_baseline_mw_uses_per_timestamp_offset():
+    """When baseline_mw is provided, it replaces load_mean as the offset."""
+    y_scaled = torch.tensor([[0.5, -0.5]])  # batch=1, horizon=2
+    baseline_mw = torch.tensor([[1000.0, 2000.0]])
+    out = inverse_scale_load(
+        y_scaled, load_mean=99999.0, load_std=100.0, baseline_mw=baseline_mw,
+    )
+    # pred = scaled * std + baseline_mw (load_mean ignored when baseline_mw provided)
+    np.testing.assert_allclose(out.numpy(), [[1050.0, 1950.0]])
+
+
+def test_compute_metrics_in_deviation_mode():
+    """Metrics in deviation mode use baseline_mw for inverse scaling."""
+    pred_scaled = torch.zeros(2, 3)         # model predicts 0 deviation
+    target_scaled = torch.ones(2, 3) * 0.1  # actual deviation +0.1 in scaled space
+    baseline_mw = torch.tensor([[1000.0, 2000.0, 3000.0], [1500.0, 2500.0, 3500.0]])
+    out = compute_metrics(
+        pred_scaled, target_scaled,
+        load_mean=99999.0, load_std=100.0,  # load_mean ignored when baseline_mw provided
+        baseline_mw=baseline_mw,
+    )
+    # pred_mw = 0 * 100 + baseline_mw = baseline_mw
+    # actual_mw = 0.1 * 100 + baseline_mw = baseline_mw + 10
+    # MAE everywhere = 10
+    assert out["mae"] == pytest.approx(10.0)

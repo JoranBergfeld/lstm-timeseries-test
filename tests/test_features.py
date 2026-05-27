@@ -17,18 +17,19 @@ from lstm_nl.data.features import (
 def test_base_feature_columns_order_and_count():
     assert BASE_FEATURE_COLUMNS == [
         "load_scaled",
+        "baseline_scaled",
         "hour_sin", "hour_cos",
         "dow_sin", "dow_cos",
         "month_sin", "month_cos",
         "is_holiday",
         "daylight_hours",
     ]
-    assert len(BASE_FEATURE_COLUMNS) == 9
+    assert len(BASE_FEATURE_COLUMNS) == 10
 
 
 def test_full_feature_columns_includes_weather():
     assert FEATURE_COLUMNS == BASE_FEATURE_COLUMNS + WEATHER_COLUMNS
-    assert len(FEATURE_COLUMNS) == 14
+    assert len(FEATURE_COLUMNS) == 15
     assert WEATHER_COLUMNS == [
         "temperature_2m",
         "shortwave_radiation",
@@ -211,6 +212,52 @@ def test_fit_scaler_for_training_includes_weather_when_provided():
     for col in ["load", "daylight_hours", "temperature_2m", "shortwave_radiation",
                 "cloud_cover", "wind_speed_10m", "precipitation"]:
         assert col in sc.stats, f"missing stat for {col}"
+
+
+def test_build_features_baseline_scaled_is_zero_when_no_baseline_provided():
+    """When baseline series is None, baseline_scaled column is filled with zeros."""
+    idx = pd.date_range("2024-01-01", periods=5, freq="h", tz="UTC")
+    df = pd.DataFrame({"load": [100, 200, 300, 400, 500]}, index=idx, dtype=float)
+    sc = Scaler(stats={"load": (300.0, 100.0)})
+    out = build_features(df, scaler=sc)
+    assert "baseline_scaled" in out.columns
+    np.testing.assert_array_equal(out["baseline_scaled"].to_numpy(), np.zeros(5))
+
+
+def test_build_features_with_baseline_in_standard_mode():
+    """When baseline provided but predict_deviations=False, load_scaled stays as standard z-score."""
+    idx = pd.date_range("2024-01-01", periods=5, freq="h", tz="UTC")
+    df = pd.DataFrame({"load": [100.0, 200.0, 300.0, 400.0, 500.0]}, index=idx)
+    baseline = pd.Series([200.0, 250.0, 300.0, 350.0, 400.0], index=idx, name="baseline")
+    sc = Scaler(stats={"load": (300.0, 100.0)})
+    out = build_features(df, scaler=sc, baseline=baseline)
+    # load_scaled = (load - 300) / 100 (standard, not deviation)
+    np.testing.assert_allclose(out["load_scaled"].to_numpy(), [-2, -1, 0, 1, 2])
+    # baseline_scaled = (baseline - 300) / 100
+    np.testing.assert_allclose(out["baseline_scaled"].to_numpy(), [-1, -0.5, 0, 0.5, 1])
+
+
+def test_build_features_with_baseline_in_deviation_mode():
+    """predict_deviations=True: load_scaled = (load - baseline) / load_std."""
+    idx = pd.date_range("2024-01-01", periods=5, freq="h", tz="UTC")
+    df = pd.DataFrame({"load": [100.0, 200.0, 300.0, 400.0, 500.0]}, index=idx)
+    baseline = pd.Series([110.0, 190.0, 305.0, 395.0, 510.0], index=idx, name="baseline")
+    sc = Scaler(stats={"load": (300.0, 100.0)})
+    out = build_features(df, scaler=sc, baseline=baseline, predict_deviations=True)
+    # load_scaled = (load - baseline) / 100
+    expected_dev = [(100-110)/100, (200-190)/100, (300-305)/100, (400-395)/100, (500-510)/100]
+    np.testing.assert_allclose(out["load_scaled"].to_numpy(), expected_dev)
+    # baseline_scaled = (baseline - load_mean) / load_std
+    expected_b = [(110-300)/100, (190-300)/100, (305-300)/100, (395-300)/100, (510-300)/100]
+    np.testing.assert_allclose(out["baseline_scaled"].to_numpy(), expected_b)
+
+
+def test_build_features_deviation_without_baseline_raises():
+    idx = pd.date_range("2024-01-01", periods=3, freq="h", tz="UTC")
+    df = pd.DataFrame({"load": [100.0, 200.0, 300.0]}, index=idx)
+    sc = Scaler(stats={"load": (200.0, 100.0)})
+    with pytest.raises(ValueError, match="requires a baseline"):
+        build_features(df, scaler=sc, predict_deviations=True)
 
 
 def test_build_features_standardizes_weather():

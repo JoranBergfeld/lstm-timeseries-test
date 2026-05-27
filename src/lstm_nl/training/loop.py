@@ -15,6 +15,7 @@ from torch.utils.data import DataLoader
 from lstm_nl.config import Config
 from lstm_nl.data.dataset import LoadWindowDataset, chronological_split, _fill_short_gaps
 from lstm_nl.data.features import Scaler, build_features, fit_scaler_for_training
+from lstm_nl.data.seasonal_baseline import compute_hourofweek_baseline
 from lstm_nl.eval.metrics import compute_metrics, inverse_scale_load
 from lstm_nl.model.forecaster import LSTMForecaster
 from lstm_nl.training.early_stopping import EarlyStopping
@@ -80,6 +81,23 @@ def train_one_run(
     train_start_ts = pd.Timestamp(cfg.train_start, tz="UTC")
     raw = raw[raw.index >= train_start_ts]
 
+    # Compute seasonal baseline on the FULL raw series before splitting, so that
+    # val/test baselines can use the trailing weeks of training data as history
+    # (exactly mirroring real inference behavior). Add as a column so it travels
+    # with the split.
+    if cfg.predict_deviations and cfg.baseline_n_weeks < 1:
+        raise ValueError("predict_deviations=True requires baseline_n_weeks >= 1")
+    use_baseline = cfg.baseline_n_weeks > 0
+    if use_baseline:
+        raw = raw.copy()
+        raw["baseline"] = compute_hourofweek_baseline(
+            raw["load"], n_weeks=cfg.baseline_n_weeks
+        )
+        log.info(
+            "Baseline: %d/%d rows have valid baseline (n_weeks=%d)",
+            int(raw["baseline"].notna().sum()), len(raw), cfg.baseline_n_weeks,
+        )
+
     # Split RAW first so the scaler only sees training data
     train_raw, val_raw, test_raw = chronological_split(
         raw, train_end=cfg.train_end, val_end=cfg.val_end
@@ -98,9 +116,13 @@ def train_one_run(
     scaler = fit_scaler_for_training(train_raw, weather=weather_df)
     log.info("Scaler fit on columns: %s", list(scaler.stats.keys()))
 
-    train_feats = build_features(train_raw, scaler=scaler, weather=weather_df)
-    val_feats = build_features(val_raw, scaler=scaler, weather=weather_df)
-    test_feats = build_features(test_raw, scaler=scaler, weather=weather_df)
+    bf_kwargs = dict(scaler=scaler, weather=weather_df)
+    if use_baseline:
+        bf_kwargs["predict_deviations"] = cfg.predict_deviations
+
+    train_feats = build_features(train_raw, baseline=train_raw.get("baseline"), **bf_kwargs)
+    val_feats = build_features(val_raw, baseline=val_raw.get("baseline"), **bf_kwargs)
+    test_feats = build_features(test_raw, baseline=test_raw.get("baseline"), **bf_kwargs)
 
     base_ds_kwargs = dict(
         input_seq_len=cfg.input_seq_len,
@@ -205,21 +227,45 @@ def train_one_run(
         if was_best:
             art.save_best_checkpoint(model)
 
+    def _baseline_mw_for_windows(ds_feats: pd.DataFrame, valid_starts: np.ndarray) -> torch.Tensor | None:
+        """Build a (n_windows, forecast_horizon) tensor of per-timestamp baseline_mw
+        values for each window's target horizon. Returns None in standard mode."""
+        if not cfg.predict_deviations or "baseline" not in raw.columns:
+            return None
+        baseline_series = raw["baseline"]  # full series, in raw MW
+        H = cfg.forecast_horizon
+        n = len(valid_starts)
+        out = np.empty((n, H), dtype=np.float32)
+        for i, start in enumerate(valid_starts):
+            t0 = ds_feats.index[start + cfg.input_seq_len]
+            window_ts = pd.date_range(t0, periods=H, freq="h", tz="UTC")
+            out[i] = baseline_series.reindex(window_ts).to_numpy(dtype=np.float32)
+        return torch.from_numpy(out)
+
     # --- Final evaluation on test set with the best checkpoint ---
     model.load_state_dict(torch.load(art.run_dir / "checkpoint_best.pt", weights_only=True))
     _, test_pred, test_target = _evaluate(model, test_loader, loss_fn, device_t)
     if test_pred.numel() > 0:
+        test_baseline = _baseline_mw_for_windows(test_feats, test_ds._valid_starts)  # type: ignore[attr-defined]
         metrics = compute_metrics(
             test_pred, test_target,
             load_mean=scaler.load_mean, load_std=scaler.load_std,
+            baseline_mw=test_baseline,
         )
         art.save_final_metrics(metrics)
 
     # --- Sample forecasts: val set, in MW ---
     _, val_pred, val_target = _evaluate(model, val_loader, loss_fn, device_t)
     if val_pred.numel() > 0:
-        val_pred_mw = inverse_scale_load(val_pred, load_mean=scaler.load_mean, load_std=scaler.load_std)
-        val_target_mw = inverse_scale_load(val_target, load_mean=scaler.load_mean, load_std=scaler.load_std)
+        val_baseline = _baseline_mw_for_windows(val_feats, val_ds._valid_starts)  # type: ignore[attr-defined]
+        val_pred_mw = inverse_scale_load(
+            val_pred, load_mean=scaler.load_mean, load_std=scaler.load_std,
+            baseline_mw=val_baseline,
+        )
+        val_target_mw = inverse_scale_load(
+            val_target, load_mean=scaler.load_mean, load_std=scaler.load_std,
+            baseline_mw=val_baseline,
+        )
         # window_start timestamps: val_feats.index at the valid_starts of val_ds, offset by input_seq_len
         val_arr = val_feats.index
         starts = val_ds._valid_starts + cfg.input_seq_len  # type: ignore[attr-defined]

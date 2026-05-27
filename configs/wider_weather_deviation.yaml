@@ -1,0 +1,40 @@
+# Deviation-from-baseline experiment: combine our best architecture (wider +
+# weather) with the predict-deviations reformulation. Model now predicts
+# (load - same_hour_of_week_4wk_mean) rather than absolute load, freeing
+# capacity from re-discovering calendar patterns.
+#
+# baseline_scaled is also fed as an INPUT feature so the model can attend to
+# what the typical value is (and learn when to trust it vs override).
+run_name: wider_weather_deviation
+tags: [combined, weather, deviation]
+seed: 42
+
+# Architecture (from wider_hidden, our best so far)
+hidden_dim: 256
+n_layers: 2
+dropout: 0.1
+input_seq_len: 168
+forecast_horizon: 24
+
+optimizer: adamw
+learning_rate: 0.001
+weight_decay: 0.00001
+lr_scheduler: plateau
+lr_scheduler_factor: 0.5
+lr_scheduler_patience: 3
+batch_size: 128
+n_epochs: 50
+early_stopping_patience: 7
+gradient_clip_norm: 1.0
+loss_function: mse
+
+dataloader_num_workers: 4
+
+# Weather + seasonal baseline
+weather_data_path: data/raw/openmeteo_nl_weather.parquet
+predict_deviations: true
+baseline_n_weeks: 4
+
+train_start: "2015-01-01"
+train_end: "2023-01-01"
+val_end: "2024-01-01"
