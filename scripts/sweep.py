@@ -21,7 +21,7 @@ from lstm_nl.training.loop import train_one_run  # noqa: E402
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, help="Path to sweep YAML (with `base:` and `grid:`)")
-    parser.add_argument("--data", default="data/raw/entsoe_nl_load.parquet")
+    parser.add_argument("--data", default="data/raw/combined_nl_load.parquet")
     parser.add_argument("--runs-root", default="runs")
     parser.add_argument("--device", default=None, choices=[None, "cpu", "mps", "cuda"])
     args = parser.parse_args()

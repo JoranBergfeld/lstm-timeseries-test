@@ -20,7 +20,7 @@ from lstm_nl.training.loop import train_one_run  # noqa: E402
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, help="Path to YAML config")
-    parser.add_argument("--data", default="data/raw/entsoe_nl_load.parquet", help="Cached load Parquet")
+    parser.add_argument("--data", default="data/raw/combined_nl_load.parquet", help="Cached load Parquet")
     parser.add_argument("--runs-root", default="runs")
     parser.add_argument("--device", default=None, choices=[None, "cpu", "mps", "cuda"])
     parser.add_argument("overrides", nargs="*", help="key=value pairs, e.g. hidden_dim=256")
