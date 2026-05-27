@@ -113,7 +113,7 @@ def test_input_columns_default_uses_all_features():
 
 def test_input_columns_unknown_name_rejected():
     feats = _hourly_df(50)
-    with pytest.raises(ValueError, match="unknown input columns"):
+    with pytest.raises(ValueError, match="not present in feats.columns"):
         LoadWindowDataset(feats, input_seq_len=5, forecast_horizon=3, input_columns=["not_a_feature"])
 
 

@@ -45,12 +45,18 @@ class Config(BaseModel, extra="forbid"):
     # 4-8 is typically a good range on a multi-core laptop.
     dataloader_num_workers: int = 0
 
-    # Optional input-feature subset. If None, the model sees all 8 feature columns.
+    # Optional input-feature subset. If None, the model sees all available feature columns.
     # Names must come from lstm_nl.data.features.FEATURE_COLUMNS. The target (next
     # forecast_horizon hours of load_scaled) is unaffected — only model input changes.
     # Example: ["hour_sin","hour_cos","dow_sin","dow_cos","month_sin","month_cos","is_holiday"]
     # = calendar-only ablation that drops the load history from the input.
     input_features: list[str] | None = None
+
+    # Optional path to a weather Parquet (canonical format: tz-aware UTC index +
+    # WEATHER_COLUMNS). When set, weather features are merged into the feature
+    # DataFrame and FEATURE_COLUMNS (14 cols) become available to the model.
+    # When None, only BASE_FEATURE_COLUMNS (9 cols, no weather) are available.
+    weather_data_path: str | None = None
 
     # Data split (ISO dates, inclusive starts, exclusive ends)
     train_start: str = "2015-01-01"

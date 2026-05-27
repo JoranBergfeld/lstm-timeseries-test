@@ -5,18 +5,104 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from lstm_nl.data.features import build_features, Scaler, FEATURE_COLUMNS
+from lstm_nl.data.features import (
+    BASE_FEATURE_COLUMNS,
+    FEATURE_COLUMNS,
+    WEATHER_COLUMNS,
+    Scaler,
+    build_features,
+)
 
 
-def test_feature_columns_order_and_count():
-    assert FEATURE_COLUMNS == [
+def test_base_feature_columns_order_and_count():
+    assert BASE_FEATURE_COLUMNS == [
         "load_scaled",
         "hour_sin", "hour_cos",
         "dow_sin", "dow_cos",
         "month_sin", "month_cos",
         "is_holiday",
+        "daylight_hours",
     ]
-    assert len(FEATURE_COLUMNS) == 8
+    assert len(BASE_FEATURE_COLUMNS) == 9
+
+
+def test_full_feature_columns_includes_weather():
+    assert FEATURE_COLUMNS == BASE_FEATURE_COLUMNS + WEATHER_COLUMNS
+    assert len(FEATURE_COLUMNS) == 14
+    assert WEATHER_COLUMNS == [
+        "temperature_2m",
+        "shortwave_radiation",
+        "cloud_cover",
+        "wind_speed_10m",
+        "precipitation",
+    ]
+
+
+def test_build_features_without_weather_returns_base():
+    idx = pd.date_range("2024-01-01", periods=5, freq="h", tz="UTC")
+    df = pd.DataFrame({"load": [100, 200, 300, 400, 500]}, index=idx, dtype=float)
+    sc = Scaler(load_mean=300.0, load_std=100.0)
+    out = build_features(df, scaler=sc)
+    assert list(out.columns) == BASE_FEATURE_COLUMNS
+    # daylight_hours for early January in NL should be 7-9 hours
+    dh = out["daylight_hours"].iloc[0]
+    assert 7.0 < dh < 9.0
+
+
+def test_build_features_with_weather_returns_full():
+    idx = pd.date_range("2024-01-01", periods=5, freq="h", tz="UTC")
+    df = pd.DataFrame({"load": [100, 200, 300, 400, 500]}, index=idx, dtype=float)
+    weather = pd.DataFrame(
+        {c: [1.0, 2.0, 3.0, 4.0, 5.0] for c in WEATHER_COLUMNS}, index=idx
+    )
+    sc = Scaler(load_mean=300.0, load_std=100.0)
+    out = build_features(df, scaler=sc, weather=weather)
+    assert list(out.columns) == FEATURE_COLUMNS
+    assert out["temperature_2m"].iloc[2] == 3.0
+
+
+def test_build_features_weather_missing_columns_raises():
+    idx = pd.date_range("2024-01-01", periods=3, freq="h", tz="UTC")
+    df = pd.DataFrame({"load": [100.0, 200.0, 300.0]}, index=idx)
+    weather = pd.DataFrame({"temperature_2m": [10.0, 11.0, 12.0]}, index=idx)
+    sc = Scaler(load_mean=200.0, load_std=100.0)
+    with pytest.raises(ValueError, match="missing columns"):
+        build_features(df, scaler=sc, weather=weather)
+
+
+def test_build_features_weather_misaligned_index_fills_nan():
+    """When weather doesn't cover all load timestamps, missing rows are NaN."""
+    load_idx = pd.date_range("2024-01-01", periods=5, freq="h", tz="UTC")
+    weather_idx = pd.date_range("2024-01-01 02:00", periods=2, freq="h", tz="UTC")
+    df = pd.DataFrame({"load": [100.0] * 5}, index=load_idx)
+    weather = pd.DataFrame({c: [1.0, 2.0] for c in WEATHER_COLUMNS}, index=weather_idx)
+    sc = Scaler(load_mean=100.0, load_std=1.0)
+    out = build_features(df, scaler=sc, weather=weather)
+    # Rows 0, 1, 4 should have NaN weather; rows 2, 3 should have values
+    assert out["temperature_2m"].isna().tolist() == [True, True, False, False, True]
+
+
+def test_daylight_hours_is_per_local_day_constant():
+    """Daylight is a daily quantity (in local time); two hours of the same local day share it."""
+    # Both are within local NL day 2024-06-21 (CEST = UTC+2 → 06:00 and 16:00 AMS)
+    idx = pd.DatetimeIndex(["2024-06-21 04:00", "2024-06-21 14:00"], tz="UTC")
+    df = pd.DataFrame({"load": [100.0, 100.0]}, index=idx)
+    sc = Scaler(load_mean=100.0, load_std=1.0)
+    out = build_features(df, scaler=sc)
+    dh = out["daylight_hours"].to_numpy()
+    assert dh[0] == dh[1]
+    # Summer solstice in NL: ~16-17 hours
+    assert 16.0 < dh[0] < 17.5
+
+
+def test_daylight_hours_winter_vs_summer_differ():
+    idx = pd.DatetimeIndex(["2024-06-21 12:00", "2024-12-21 12:00"], tz="UTC")
+    df = pd.DataFrame({"load": [100.0, 100.0]}, index=idx)
+    sc = Scaler(load_mean=100.0, load_std=1.0)
+    out = build_features(df, scaler=sc)
+    summer = out["daylight_hours"].iloc[0]
+    winter = out["daylight_hours"].iloc[1]
+    assert summer - winter > 7.5  # NL difference is ~9 hours
 
 
 def test_cyclic_encoding_wraps_correctly():

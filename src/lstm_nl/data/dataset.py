@@ -62,22 +62,39 @@ class LoadWindowDataset(Dataset):
         forecast_horizon: int,
         input_columns: list[str] | None = None,
     ):
-        assert list(feats.columns) == FEATURE_COLUMNS, (
-            f"features must be in {FEATURE_COLUMNS} order, got {list(feats.columns)}"
-        )
+        # Accept any subset of FEATURE_COLUMNS in canonical order.
+        feat_cols = list(feats.columns)
+        unknown = [c for c in feat_cols if c not in FEATURE_COLUMNS]
+        if unknown:
+            raise ValueError(
+                f"feature columns {unknown} are not in canonical FEATURE_COLUMNS"
+            )
+        canonical_positions = [FEATURE_COLUMNS.index(c) for c in feat_cols]
+        if canonical_positions != sorted(canonical_positions):
+            raise ValueError(
+                f"feature columns must be in canonical order; got {feat_cols}"
+            )
+        if LOAD_COL not in feat_cols:
+            raise ValueError(f"feats must include '{LOAD_COL}' for the Y target")
+
         self.input_seq_len = input_seq_len
         self.forecast_horizon = forecast_horizon
-        self.input_columns = list(input_columns) if input_columns else list(FEATURE_COLUMNS)
-        unknown = [c for c in self.input_columns if c not in FEATURE_COLUMNS]
-        if unknown:
-            raise ValueError(f"unknown input columns: {unknown}; must be in {FEATURE_COLUMNS}")
+        self.input_columns = list(input_columns) if input_columns else list(feat_cols)
 
-        # Cache as a contiguous float32 array — ~3 MB for 100K x 8 rows
+        unknown_input = [c for c in self.input_columns if c not in feat_cols]
+        if unknown_input:
+            raise ValueError(
+                f"input_columns {unknown_input} are not present in feats.columns "
+                f"({feat_cols})"
+            )
+
+        # Cache as a contiguous float32 array
         self._arr = feats.to_numpy(dtype=np.float32)
         self._n = self._arr.shape[0]
-        self._load_idx = FEATURE_COLUMNS.index(LOAD_COL)
+        # Indices into self._arr (not FEATURE_COLUMNS) — feats.columns ordering wins.
+        self._load_idx = feat_cols.index(LOAD_COL)
         self._input_idx = np.array(
-            [FEATURE_COLUMNS.index(c) for c in self.input_columns], dtype=np.int64
+            [feat_cols.index(c) for c in self.input_columns], dtype=np.int64
         )
 
         # Compute valid window starts (no NaN inside the window — checked over

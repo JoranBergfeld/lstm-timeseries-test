@@ -1,0 +1,36 @@
+# Baseline + weather features + daylight hours.
+# Compare against `baseline` to see how much weather data improves forecasting.
+# This run uses ALL 14 features (load + calendar + holiday + daylight + 5 weather).
+run_name: baseline_with_weather
+tags: [weather]
+seed: 42
+
+# Same architecture as baseline
+hidden_dim: 128
+n_layers: 2
+dropout: 0.0
+input_seq_len: 168
+forecast_horizon: 24
+
+optimizer: adamw
+learning_rate: 0.001
+weight_decay: 0.00001
+lr_scheduler: plateau
+lr_scheduler_factor: 0.5
+lr_scheduler_patience: 3
+batch_size: 128
+n_epochs: 50
+early_stopping_patience: 7
+gradient_clip_norm: 1.0
+loss_function: mse
+
+dataloader_num_workers: 4
+
+# Weather data — fetched via `python scripts/fetch_data.py --with-weather`
+weather_data_path: data/raw/openmeteo_nl_weather.parquet
+
+# input_features: null means "use all available" — with weather provided that's all 14 cols
+
+train_start: "2015-01-01"
+train_end: "2023-01-01"
+val_end: "2024-01-01"

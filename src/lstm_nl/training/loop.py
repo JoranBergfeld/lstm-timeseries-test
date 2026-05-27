@@ -88,9 +88,16 @@ def train_one_run(
         raise ValueError("training split too small for the configured window")
     scaler = Scaler.fit(train_raw)
 
-    train_feats = build_features(train_raw, scaler=scaler)
-    val_feats = build_features(val_raw, scaler=scaler)
-    test_feats = build_features(test_raw, scaler=scaler)
+    weather_df = None
+    if cfg.weather_data_path:
+        weather_df = pd.read_parquet(cfg.weather_data_path)
+        if weather_df.index.tz is None:
+            weather_df.index = weather_df.index.tz_localize("UTC")
+        log.info("Weather: %d rows from %s", len(weather_df), cfg.weather_data_path)
+
+    train_feats = build_features(train_raw, scaler=scaler, weather=weather_df)
+    val_feats = build_features(val_raw, scaler=scaler, weather=weather_df)
+    test_feats = build_features(test_raw, scaler=scaler, weather=weather_df)
 
     ds_kwargs = dict(
         input_seq_len=cfg.input_seq_len,

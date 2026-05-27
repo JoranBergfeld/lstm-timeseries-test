@@ -31,7 +31,10 @@ from lstm_nl.data.combined import (  # noqa: E402
 )
 from lstm_nl.data.energycharts import fetch_nl_load as fetch_ec  # noqa: E402
 from lstm_nl.data.entsoe import fetch_nl_load as fetch_entsoe  # noqa: E402
+from lstm_nl.data.openmeteo import fetch_nl_weather  # noqa: E402
 from lstm_nl.data.preprocess import normalize_load_df  # noqa: E402
+
+WEATHER_FILENAME = "openmeteo_nl_weather.parquet"
 
 DEFAULT_CACHE_DIR = Path("data/raw")
 DEFAULT_START = "2015-01-01"
@@ -66,6 +69,11 @@ def main() -> int:
         "--cache-dir",
         default=str(DEFAULT_CACHE_DIR),
         help=f"Output directory (default {DEFAULT_CACHE_DIR})",
+    )
+    parser.add_argument(
+        "--with-weather",
+        action="store_true",
+        help="Also fetch hourly weather from Open-Meteo (writes openmeteo_nl_weather.parquet).",
     )
     args = parser.parse_args()
 
@@ -114,6 +122,15 @@ def main() -> int:
         )
         df = normalize_load_df(raw)
         _print_summary(df, f"Output → {cache_dir / ENTSOE_FILENAME}")
+
+    if args.with_weather:
+        print(f"\nFetching NL weather: range={start} → {end}")
+        wdf = fetch_nl_weather(cache_path=cache_dir / WEATHER_FILENAME, start=start, end=end)
+        print(f"--- Weather → {cache_dir / WEATHER_FILENAME} ---")
+        print(f"  Rows:    {len(wdf):,}")
+        if len(wdf) > 0:
+            print(f"  Range:   {wdf.index.min()} → {wdf.index.max()}")
+            print(f"  Columns: {list(wdf.columns)}")
 
     return 0
 
