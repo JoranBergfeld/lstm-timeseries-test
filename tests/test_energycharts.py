@@ -2,17 +2,22 @@
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from lstm_nl.data import energycharts as ec_mod
 
 
 def _fake_response(start_ts: pd.Timestamp, n_hours: int) -> dict:
-    """Build a fake Energy-Charts /load response."""
+    """Build a fake Energy-Charts /public_power response with a Load series."""
     unix_secs = [int((start_ts + pd.Timedelta(hours=i)).timestamp()) for i in range(n_hours)]
     return {
-        "license_info": "test",
+        "deprecated": False,
         "unix_seconds": unix_secs,
-        "load": [10000.0 + i for i in range(n_hours)],
+        "production_types": [
+            {"name": "Nuclear", "data": [500.0] * n_hours},
+            {"name": "Load", "data": [10000.0 + i for i in range(n_hours)]},
+            {"name": "Solar", "data": [0.0] * n_hours},
+        ],
     }
 
 
@@ -98,7 +103,7 @@ def test_skip_fetch_if_cache_already_complete(tmp_path: Path, monkeypatch):
     existing.to_parquet(cache)
 
     calls = []
-    monkeypatch.setattr(ec_mod, "_get", lambda u, p: (calls.append((u, p)) or {"unix_seconds": [], "load": []}))
+    monkeypatch.setattr(ec_mod, "_get", lambda u, p: (calls.append((u, p)) or {"unix_seconds": [], "production_types": []}))
 
     df = ec_mod.fetch_nl_load(
         cache_path=cache,
@@ -119,7 +124,7 @@ def test_empty_response_does_not_corrupt_cache(tmp_path: Path, monkeypatch):
     )
     existing.to_parquet(cache)
 
-    monkeypatch.setattr(ec_mod, "_get", lambda u, p: {"unix_seconds": [], "load": []})
+    monkeypatch.setattr(ec_mod, "_get", lambda u, p: {"unix_seconds": [], "production_types": []})
 
     df = ec_mod.fetch_nl_load(
         cache_path=cache,
@@ -128,3 +133,24 @@ def test_empty_response_does_not_corrupt_cache(tmp_path: Path, monkeypatch):
     )
     # Existing 3 rows preserved
     assert len(df) == 3
+
+
+def test_response_without_load_series_raises(tmp_path: Path, monkeypatch):
+    """If the API returns data but no Load series, raise — don't silently fail."""
+    response = {
+        "deprecated": False,
+        "unix_seconds": [1704063600, 1704067200],
+        "production_types": [
+            {"name": "Nuclear", "data": [500.0, 500.0]},
+            # No 'Load' entry!
+        ],
+    }
+    monkeypatch.setattr(ec_mod, "_get", lambda u, p: response)
+
+    cache = tmp_path / "ec.parquet"
+    with pytest.raises(ValueError, match="Load"):
+        ec_mod.fetch_nl_load(
+            cache_path=cache,
+            start=pd.Timestamp("2024-01-01", tz="UTC"),
+            end=pd.Timestamp("2024-01-02", tz="UTC"),
+        )

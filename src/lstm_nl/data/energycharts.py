@@ -1,9 +1,11 @@
 """Energy-Charts API client for NL total load.
 
 Wraps the public, no-auth REST API at https://api.energy-charts.info
-Endpoint: GET /load?country=nl&start=YYYY-MM-DD&end=YYYY-MM-DD
+Endpoint: GET /public_power?country=nl&start=YYYY-MM-DD&end=YYYY-MM-DD
 
-Returns hourly NL load (MW). Cached as Parquet with incremental fetch.
+Returns NL load (MW) extracted from the 'Load' entry in production_types.
+Resolution is 15-min for recent data and hourly for older data (2015).
+Cached as Parquet with incremental fetch.
 
 This module returns 'raw' DataFrames — pass them through
 lstm_nl.data.preprocess.normalize_load_df for the canonical format.
@@ -43,18 +45,35 @@ def load_cache(cache_path: str | Path) -> Optional[pd.DataFrame]:
 
 
 def _parse_response(payload: dict) -> pd.DataFrame:
-    """Convert an Energy-Charts /load JSON response to a DataFrame."""
+    """Convert an Energy-Charts /public_power JSON response to a DataFrame.
+
+    The Load series is one of several entries in `production_types` (alongside
+    Nuclear, Wind, Solar, etc.). We extract it by name.
+    """
     unix_secs = payload.get("unix_seconds", [])
-    loads = payload.get("load", [])
-    if len(unix_secs) != len(loads):
+    production_types = payload.get("production_types", [])
+
+    load_data = None
+    for pt in production_types:
+        if pt.get("name") == "Load":
+            load_data = pt.get("data", [])
+            break
+
+    if load_data is None:
+        # Empty response (no rows) is OK; missing 'Load' series entirely is an error.
+        if not unix_secs:
+            return pd.DataFrame({"load": []}, index=pd.DatetimeIndex([], tz="UTC", name=None))
+        raise ValueError("Energy-Charts /public_power response has no 'Load' production_type")
+
+    if len(unix_secs) != len(load_data):
         raise ValueError(
             f"Energy-Charts response has misaligned arrays: "
-            f"{len(unix_secs)} timestamps vs {len(loads)} load values"
+            f"{len(unix_secs)} timestamps vs {len(load_data)} load values"
         )
     if not unix_secs:
         return pd.DataFrame({"load": []}, index=pd.DatetimeIndex([], tz="UTC", name=None))
     idx = pd.to_datetime(unix_secs, unit="s", utc=True)
-    return pd.DataFrame({"load": loads}, index=idx, dtype=float)
+    return pd.DataFrame({"load": load_data}, index=idx, dtype=float)
 
 
 def fetch_nl_load(
@@ -86,7 +105,7 @@ def fetch_nl_load(
         "start": fetch_start.strftime("%Y-%m-%d"),
         "end": end.strftime("%Y-%m-%d"),
     }
-    payload = _get(f"{BASE_URL}/load", params)
+    payload = _get(f"{BASE_URL}/public_power", params)
     new = _parse_response(payload)
 
     if new.empty and existing is not None:
