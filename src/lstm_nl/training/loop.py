@@ -1,0 +1,168 @@
+"""train_one_run: complete training pipeline for one Config → RunArtifacts."""
+from __future__ import annotations
+
+import logging
+import random
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import torch
+from torch.nn.utils import clip_grad_norm_
+from torch.optim.lr_scheduler import ReduceLROnPlateau
+from torch.utils.data import DataLoader
+
+from lstm_nl.config import Config
+from lstm_nl.data.dataset import LoadWindowDataset, chronological_split, _fill_short_gaps
+from lstm_nl.data.features import Scaler, build_features
+from lstm_nl.eval.metrics import compute_metrics, inverse_scale_load
+from lstm_nl.model.forecaster import LSTMForecaster
+from lstm_nl.training.early_stopping import EarlyStopping
+from lstm_nl.training.losses import build_loss
+from lstm_nl.training.optim import build_optimizer, build_scheduler
+from lstm_nl.training.run_artifacts import RunArtifacts
+
+
+def _set_seed(seed: int) -> None:
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
+
+def _evaluate(model: LSTMForecaster, loader: DataLoader, loss_fn, device: torch.device) -> tuple[float, list, list]:
+    """Return (mean_loss, preds, targets). preds/targets are lists of np arrays."""
+    model.eval()
+    losses, preds, targets = [], [], []
+    with torch.no_grad():
+        for x, y in loader:
+            x, y = x.to(device), y.to(device)
+            out = model(x)
+            losses.append(float(loss_fn(out, y).item()) * x.size(0))
+            preds.append(out.cpu())
+            targets.append(y.cpu())
+    n = sum(t.size(0) for t in targets) if targets else 1
+    mean_loss = sum(losses) / max(n, 1)
+    pred_all = torch.cat(preds, dim=0) if preds else torch.empty(0)
+    target_all = torch.cat(targets, dim=0) if targets else torch.empty(0)
+    return mean_loss, pred_all, target_all
+
+
+def train_one_run(
+    cfg: Config,
+    *,
+    raw_load_path: str | Path,
+    runs_root: str | Path = "runs",
+    device: str | None = None,
+) -> RunArtifacts:
+    _set_seed(cfg.seed)
+    log = logging.getLogger("train")
+    if not log.handlers:
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+    device_t = torch.device(device or ("mps" if torch.backends.mps.is_available() else "cpu"))
+    log.info("Device: %s", device_t)
+
+    # --- Data ---
+    raw = pd.read_parquet(raw_load_path)
+    if raw.index.tz is None:
+        raw.index = raw.index.tz_localize("UTC")
+    raw = _fill_short_gaps(raw, max_gap=3)
+
+    # Split RAW first so the scaler only sees training data
+    train_raw, val_raw, test_raw = chronological_split(
+        raw, train_end=cfg.train_end, val_end=cfg.val_end
+    )
+    if len(train_raw) < cfg.input_seq_len + cfg.forecast_horizon:
+        raise ValueError("training split too small for the configured window")
+    scaler = Scaler.fit(train_raw)
+
+    train_feats = build_features(train_raw, scaler=scaler)
+    val_feats = build_features(val_raw, scaler=scaler)
+    test_feats = build_features(test_raw, scaler=scaler)
+
+    train_ds = LoadWindowDataset(train_feats, input_seq_len=cfg.input_seq_len, forecast_horizon=cfg.forecast_horizon)
+    val_ds = LoadWindowDataset(val_feats, input_seq_len=cfg.input_seq_len, forecast_horizon=cfg.forecast_horizon)
+    test_ds = LoadWindowDataset(test_feats, input_seq_len=cfg.input_seq_len, forecast_horizon=cfg.forecast_horizon)
+    log.info("Windows  train=%d  val=%d  test=%d", len(train_ds), len(val_ds), len(test_ds))
+
+    train_loader = DataLoader(train_ds, batch_size=cfg.batch_size, shuffle=True, drop_last=True)
+    val_loader = DataLoader(val_ds, batch_size=cfg.batch_size, shuffle=False)
+    test_loader = DataLoader(test_ds, batch_size=cfg.batch_size, shuffle=False)
+
+    # --- Model ---
+    model = LSTMForecaster(
+        input_dim=8,
+        hidden_dim=cfg.hidden_dim,
+        n_layers=cfg.n_layers,
+        forecast_horizon=cfg.forecast_horizon,
+        dropout=cfg.dropout,
+    ).to(device_t)
+    loss_fn = build_loss(cfg.loss_function)
+    optimizer = build_optimizer(model.parameters(), cfg)
+    scheduler = build_scheduler(optimizer, cfg, steps_per_epoch=max(1, len(train_loader)))
+    early = EarlyStopping(patience=cfg.early_stopping_patience)
+
+    # --- Artifacts ---
+    art = RunArtifacts.create(runs_root, cfg)
+    art.save_scaler(scaler)
+
+    # --- Train ---
+    for epoch in range(1, cfg.n_epochs + 1):
+        model.train()
+        running, count = 0.0, 0
+        for x, y in train_loader:
+            x, y = x.to(device_t), y.to(device_t)
+            optimizer.zero_grad()
+            out = model(x)
+            loss = loss_fn(out, y)
+            loss.backward()
+            clip_grad_norm_(model.parameters(), cfg.gradient_clip_norm)
+            optimizer.step()
+            running += float(loss.item()) * x.size(0)
+            count += x.size(0)
+        train_loss = running / max(count, 1)
+
+        val_loss, _, _ = _evaluate(model, val_loader, loss_fn, device_t)
+
+        lr = optimizer.param_groups[0]["lr"]
+        log.info("Epoch %d  train=%.5f  val=%.5f  lr=%.2e", epoch, train_loss, val_loss, lr)
+        art.append_epoch_metrics({"epoch": epoch, "train_loss": train_loss, "val_loss": val_loss, "lr": lr})
+
+        if early.is_best(val_loss):
+            art.save_best_checkpoint(model)
+
+        if isinstance(scheduler, ReduceLROnPlateau):
+            scheduler.step(val_loss)
+        elif scheduler is not None:
+            scheduler.step()
+
+        if early.should_stop(val_loss):
+            log.info("Early stopping at epoch %d (best val=%.5f)", epoch, early.best)
+            break
+
+    # --- Final evaluation on test set with the best checkpoint ---
+    model.load_state_dict(torch.load(art.run_dir / "checkpoint_best.pt", weights_only=True))
+    _, test_pred, test_target = _evaluate(model, test_loader, loss_fn, device_t)
+    if test_pred.numel() > 0:
+        metrics = compute_metrics(
+            test_pred, test_target,
+            load_mean=scaler.load_mean, load_std=scaler.load_std,
+        )
+        art.save_final_metrics(metrics)
+
+    # --- Sample forecasts: val set, in MW ---
+    _, val_pred, val_target = _evaluate(model, val_loader, loss_fn, device_t)
+    if val_pred.numel() > 0:
+        val_pred_mw = inverse_scale_load(val_pred, load_mean=scaler.load_mean, load_std=scaler.load_std)
+        val_target_mw = inverse_scale_load(val_target, load_mean=scaler.load_mean, load_std=scaler.load_std)
+        # window_start timestamps: val_feats.index at the valid_starts of val_ds, offset by input_seq_len
+        val_arr = val_feats.index
+        starts = val_ds._valid_starts + cfg.input_seq_len  # type: ignore[attr-defined]
+        ts = val_arr[starts]
+        art.save_sample_forecasts(
+            timestamps=ts,
+            predicted=val_pred_mw.tolist(),
+            actual=val_target_mw.tolist(),
+        )
+
+    return art
