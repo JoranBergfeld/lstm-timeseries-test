@@ -1,0 +1,25 @@
+run_name: wider_hidden
+tags: [arch_exploration]
+seed: 42
+
+hidden_dim: 256
+n_layers: 2
+dropout: 0.1
+input_seq_len: 168
+forecast_horizon: 24
+
+optimizer: adamw
+learning_rate: 0.001
+weight_decay: 0.00001
+lr_scheduler: plateau
+lr_scheduler_factor: 0.5
+lr_scheduler_patience: 3
+batch_size: 128
+n_epochs: 50
+early_stopping_patience: 7
+gradient_clip_norm: 1.0
+loss_function: mse
+
+train_start: "2015-01-01"
+train_end: "2023-01-01"
+val_end: "2024-01-01"
