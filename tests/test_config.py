@@ -68,3 +68,31 @@ def test_override_unknown_key_rejected(tmp_path: Path):
     cfg = load_config(cfg_path)
     with pytest.raises(ValueError, match="unknown"):
         apply_overrides(cfg, ["not_a_field=1"])
+
+
+from lstm_nl.config import expand_sweep
+
+
+def test_expand_sweep_two_axes():
+    base = {"run_name": "s", "hidden_dim": 128, "n_epochs": 2}
+    grid = {"learning_rate": [1e-3, 3e-3], "dropout": [0.0, 0.1]}
+    configs = expand_sweep(base, grid)
+    assert len(configs) == 4  # 2 x 2
+    # Each is a valid Config
+    lrs = sorted({c.learning_rate for c in configs})
+    drops = sorted({c.dropout for c in configs})
+    assert lrs == [1e-3, 3e-3]
+    assert drops == [0.0, 0.1]
+    # run_name is suffixed so each is unique
+    names = {c.run_name for c in configs}
+    assert len(names) == 4
+    for n in names:
+        assert n.startswith("s__")
+
+
+def test_expand_sweep_single_axis():
+    base = {"run_name": "s"}
+    grid = {"hidden_dim": [32, 64, 128]}
+    configs = expand_sweep(base, grid)
+    assert len(configs) == 3
+    assert sorted(c.hidden_dim for c in configs) == [32, 64, 128]

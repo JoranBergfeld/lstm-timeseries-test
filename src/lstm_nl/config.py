@@ -1,6 +1,7 @@
 """Typed config schema, YAML loading, and CLI overrides."""
 from __future__ import annotations
 
+import itertools
 from pathlib import Path
 from typing import Literal
 
@@ -81,3 +82,19 @@ def apply_overrides(cfg: Config, overrides: list[str]) -> Config:
         return Config(**data)
     except ValidationError as e:
         raise ValueError(f"Invalid override(s): {e}") from e
+
+
+def expand_sweep(base: dict, grid: dict[str, list]) -> list[Config]:
+    """Expand a sweep definition into one Config per grid combination."""
+    base_name = base.get("run_name", "sweep")
+    keys = list(grid.keys())
+    value_lists = [grid[k] for k in keys]
+    out: list[Config] = []
+    for combo in itertools.product(*value_lists):
+        params = dict(base)
+        for k, v in zip(keys, combo):
+            params[k] = v
+        slug = "_".join(f"{k}={v}" for k, v in zip(keys, combo))
+        params["run_name"] = f"{base_name}__{slug}"
+        out.append(Config(**params))
+    return out
