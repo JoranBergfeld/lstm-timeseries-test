@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from lstm_nl.config import Config, load_config, apply_overrides
+from lstm_nl.config import load_config, apply_overrides, expand_sweep
 
 
 def test_load_minimal_yaml(tmp_path: Path):
@@ -68,9 +68,6 @@ def test_override_unknown_key_rejected(tmp_path: Path):
     cfg = load_config(cfg_path)
     with pytest.raises(ValueError, match="unknown"):
         apply_overrides(cfg, ["not_a_field=1"])
-
-
-from lstm_nl.config import expand_sweep
 
 
 def test_expand_sweep_two_axes():

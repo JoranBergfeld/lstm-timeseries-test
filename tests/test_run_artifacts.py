@@ -4,6 +4,7 @@ from pathlib import Path
 
 import torch
 
+from lstm_nl.analysis.runs import list_runs, load_run as analysis_load_run
 from lstm_nl.config import Config
 from lstm_nl.training.run_artifacts import RunArtifacts
 
@@ -50,9 +51,6 @@ def test_save_final_metrics(tmp_path: Path):
     d = json.loads((art.run_dir / "final_metrics.json").read_text())
     assert d["mae"] == 100.0
     assert d["per_horizon_mae"] == [10, 20, 30]
-
-
-from lstm_nl.analysis.runs import list_runs, load_run as analysis_load_run
 
 
 def test_list_runs_finds_artifact_dirs(tmp_path: Path):

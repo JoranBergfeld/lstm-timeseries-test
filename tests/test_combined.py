@@ -1,8 +1,6 @@
 """Tests for the multi-source combined fetcher."""
 from pathlib import Path
-from unittest.mock import MagicMock
 
-import numpy as np
 import pandas as pd
 import pytest
 

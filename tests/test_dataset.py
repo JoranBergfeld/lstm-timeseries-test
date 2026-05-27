@@ -1,7 +1,6 @@
 """Tests for the sliding-window Dataset and split helpers."""
 import numpy as np
 import pandas as pd
-import pytest
 import torch
 
 from lstm_nl.data.dataset import LoadWindowDataset, chronological_split, _fill_short_gaps

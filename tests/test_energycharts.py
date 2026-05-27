@@ -2,7 +2,6 @@
 from pathlib import Path
 
 import pandas as pd
-import pytest
 
 from lstm_nl.data import energycharts as ec_mod
 

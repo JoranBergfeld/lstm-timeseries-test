@@ -3,7 +3,6 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pandas as pd
-import pytest
 
 from lstm_nl.data import entsoe as entsoe_mod
 

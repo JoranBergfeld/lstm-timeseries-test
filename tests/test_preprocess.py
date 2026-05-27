@@ -6,7 +6,6 @@ import pytest
 from lstm_nl.data.preprocess import (
     normalize_load_df,
     combine_load_sources,
-    CombineStats,
 )
 
 

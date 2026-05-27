@@ -37,7 +37,7 @@ def list_runs(runs_root: str | Path) -> list[RunSummary]:
             continue
         cfg = yaml.safe_load((d / "config.yaml").read_text())
         metrics_lines = (d / "metrics.jsonl").read_text().strip().split("\n")
-        metrics = [json.loads(l) for l in metrics_lines if l]
+        metrics = [json.loads(line) for line in metrics_lines if line]
         best_val = min((m["val_loss"] for m in metrics), default=float("inf"))
         final = {}
         fp = d / "final_metrics.json"
@@ -64,7 +64,7 @@ def load_run(run_dir: str | Path) -> dict[str, Any]:
     """Return everything needed to render a run: config, metrics rows, final metrics, sample forecasts."""
     d = Path(run_dir)
     cfg = Config(**yaml.safe_load((d / "config.yaml").read_text()))
-    metrics = [json.loads(l) for l in (d / "metrics.jsonl").read_text().strip().split("\n") if l]
+    metrics = [json.loads(line) for line in (d / "metrics.jsonl").read_text().strip().split("\n") if line]
     final = {}
     if (d / "final_metrics.json").exists():
         final = json.loads((d / "final_metrics.json").read_text())
