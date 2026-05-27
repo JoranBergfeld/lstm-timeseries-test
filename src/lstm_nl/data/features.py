@@ -46,7 +46,13 @@ class Scaler:
         return cls(load_mean=mean, load_std=std)
 
     def to_json(self, path: str | Path) -> None:
-        Path(path).write_text(json.dumps({"load_mean": self.load_mean, "load_std": self.load_std}, indent=2))
+        Path(path).write_text(
+            json.dumps(
+                {"load_mean": self.load_mean, "load_std": self.load_std},
+                indent=2,
+                allow_nan=False,
+            )
+        )
 
     @classmethod
     def from_json(cls, path: str | Path) -> "Scaler":
