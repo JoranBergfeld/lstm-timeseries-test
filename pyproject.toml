@@ -1,0 +1,41 @@
+[project]
+name = "lstm-nl"
+version = "0.1.0"
+description = "LSTM forecaster for Dutch electricity demand (hand-built cell)"
+requires-python = ">=3.12"
+dependencies = [
+    "torch>=2.4",
+    "numpy>=2.0",
+    "pandas>=2.2",
+    "pyarrow>=17",
+    "entsoe-py>=0.6.10",
+    "holidays>=0.55",
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
+    "python-dotenv>=1.0",
+    "streamlit>=1.36",
+    "matplotlib>=3.9",
+    "plotly>=5.22",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2",
+    "pytest-mock>=3.14",
+    "ruff>=0.5",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
