@@ -1,0 +1,31 @@
+# Optimization experiment: slower LR with cosine annealing.
+# Hypothesis — the baseline plateaus at epoch 2 because lr=1e-3 is too aggressive
+# and the optimizer locks into a local minimum. Lower initial LR + smooth cosine
+# decay should let the model find a deeper basin before convergence.
+run_name: lower_lr_cosine
+tags: [optim_exploration]
+seed: 42
+
+# Same architecture as baseline (apples-to-apples)
+hidden_dim: 128
+n_layers: 2
+dropout: 0.0
+input_seq_len: 168
+forecast_horizon: 24
+
+# Slower, smoother schedule
+optimizer: adamw
+learning_rate: 0.0003
+weight_decay: 0.00001
+lr_scheduler: cosine
+batch_size: 128
+n_epochs: 50
+early_stopping_patience: 10  # give cosine schedule room to complete
+gradient_clip_norm: 1.0
+loss_function: mse
+
+dataloader_num_workers: 4
+
+train_start: "2015-01-01"
+train_end: "2023-01-01"
+val_end: "2024-01-01"
