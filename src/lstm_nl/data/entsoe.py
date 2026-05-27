@@ -37,8 +37,8 @@ def load_cache(cache_path: str | Path) -> Optional[pd.DataFrame]:
 def _query(client, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
     """Call entsoe-py and normalize its return value to a DataFrame with one 'load' column.
 
-    entsoe-py returns a Series for `query_load`. Newer versions sometimes return
-    a single-column DataFrame. Handle both.
+    Current entsoe-py returns a DataFrame for query_load. Older versions returned a
+    Series — we handle both for compatibility.
     """
     result = client.query_load(country_code=NL_BIDDING_ZONE, start=start, end=end)
     if isinstance(result, pd.Series):

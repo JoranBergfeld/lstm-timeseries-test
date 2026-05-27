@@ -55,7 +55,7 @@ def test_incremental_fetch_appends(tmp_path: Path, monkeypatch):
     assert len(df) == 27
     # query_load called with start at day 2 (after last cached timestamp)
     called_start = fake_client.query_load.call_args.kwargs.get("start") or fake_client.query_load.call_args.args[1]
-    assert called_start >= pd.Timestamp("2024-01-01 03:00", tz="UTC")
+    assert called_start == pd.Timestamp("2024-01-01 03:00", tz="UTC")
 
 
 def test_load_cache_only(tmp_path: Path):
@@ -72,3 +72,24 @@ def test_load_cache_only(tmp_path: Path):
 
 def test_load_cache_missing_returns_none(tmp_path: Path):
     assert entsoe_mod.load_cache(tmp_path / "nope.parquet") is None
+
+
+def test_fetch_handles_dataframe_return_type(tmp_path: Path, monkeypatch):
+    """Modern entsoe-py returns a single-column DataFrame, not a Series."""
+    idx = pd.date_range("2024-01-01", periods=24, freq="h", tz="UTC")
+    fake_df = pd.DataFrame({"Actual Load": range(24)}, index=idx, dtype=float)
+
+    fake_client = MagicMock()
+    fake_client.query_load.return_value = fake_df
+    monkeypatch.setattr(entsoe_mod, "_build_client", lambda token: fake_client)
+
+    cache = tmp_path / "load.parquet"
+    df = entsoe_mod.fetch_nl_load(
+        token="dummy",
+        cache_path=cache,
+        start=pd.Timestamp("2024-01-01", tz="UTC"),
+        end=pd.Timestamp("2024-01-02", tz="UTC"),
+    )
+    assert df.columns.tolist() == ["load"]
+    assert len(df) == 24
+    assert df["load"].iloc[0] == 0.0
