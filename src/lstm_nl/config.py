@@ -49,6 +49,8 @@ class Config(BaseModel, extra="forbid"):
 def load_config(path: str | Path) -> Config:
     """Load and validate a YAML config file."""
     raw = yaml.safe_load(Path(path).read_text())
+    if not isinstance(raw, dict):
+        raise ValueError(f"Config file {path} is empty or not a YAML mapping")
     try:
         return Config(**raw)
     except ValidationError as e:
@@ -75,4 +77,7 @@ def apply_overrides(cfg: Config, overrides: list[str]) -> Config:
         except yaml.YAMLError:
             value = raw_value
         data[key] = value
-    return Config(**data)
+    try:
+        return Config(**data)
+    except ValidationError as e:
+        raise ValueError(f"Invalid override(s): {e}") from e

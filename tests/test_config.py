@@ -43,7 +43,22 @@ def test_apply_overrides_typed(tmp_path: Path):
 def test_invalid_optimizer_rejected(tmp_path: Path):
     cfg_path = tmp_path / "c.yaml"
     cfg_path.write_text("run_name: x\noptimizer: nope\n")
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError, match="optimizer"):
+        load_config(cfg_path)
+
+
+def test_override_invalid_value_rejected(tmp_path: Path):
+    cfg_path = tmp_path / "c.yaml"
+    cfg_path.write_text("run_name: x\n")
+    cfg = load_config(cfg_path)
+    with pytest.raises(ValueError, match="override"):
+        apply_overrides(cfg, ["optimizer=nope"])
+
+
+def test_empty_yaml_rejected(tmp_path: Path):
+    cfg_path = tmp_path / "empty.yaml"
+    cfg_path.write_text("")
+    with pytest.raises(ValueError, match="empty or not a YAML mapping"):
         load_config(cfg_path)
 
 
