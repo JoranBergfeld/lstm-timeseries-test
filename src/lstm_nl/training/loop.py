@@ -29,6 +29,15 @@ def _set_seed(seed: int) -> None:
     torch.manual_seed(seed)
 
 
+def _autodetect_device() -> str:
+    """Pick the fastest available backend: CUDA > MPS (Apple Silicon) > CPU."""
+    if torch.cuda.is_available():
+        return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
 def _evaluate(model: LSTMForecaster, loader: DataLoader, loss_fn, device: torch.device) -> tuple[float, list, list]:
     """Return (mean_loss, preds, targets). preds/targets are lists of np arrays."""
     model.eval()
@@ -59,7 +68,7 @@ def train_one_run(
     if not log.handlers:
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-    device_t = torch.device(device or ("mps" if torch.backends.mps.is_available() else "cpu"))
+    device_t = torch.device(device or _autodetect_device())
     log.info("Device: %s", device_t)
 
     # --- Data ---

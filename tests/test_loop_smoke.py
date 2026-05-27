@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 from lstm_nl.config import Config
-from lstm_nl.training.loop import train_one_run
+from lstm_nl.training.loop import _autodetect_device, train_one_run
 
 
 def _synthetic_load(n: int) -> pd.DataFrame:
@@ -55,3 +55,26 @@ def test_train_one_run_end_to_end(tmp_path: Path):
     # Sanity: at least one epoch recorded
     epochs = (rd / "metrics.jsonl").read_text().strip().split("\n")
     assert len(epochs) >= 1
+
+
+def test_autodetect_device_returns_known_backend():
+    assert _autodetect_device() in {"cuda", "mps", "cpu"}
+
+
+def test_autodetect_device_prefers_cuda(monkeypatch):
+    import torch as _torch
+
+    monkeypatch.setattr(_torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(_torch.backends.mps, "is_available", lambda: True)
+    assert _autodetect_device() == "cuda"
+
+
+def test_autodetect_device_falls_back_to_mps_then_cpu(monkeypatch):
+    import torch as _torch
+
+    monkeypatch.setattr(_torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(_torch.backends.mps, "is_available", lambda: True)
+    assert _autodetect_device() == "mps"
+
+    monkeypatch.setattr(_torch.backends.mps, "is_available", lambda: False)
+    assert _autodetect_device() == "cpu"
