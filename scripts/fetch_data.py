@@ -1,11 +1,14 @@
-"""Initial backfill + incremental update of NL hourly load from ENTSO-E.
+"""Fetch NL hourly load data from one or more sources.
+
+Default behavior is to combine Energy-Charts (no auth) and ENTSO-E (if
+ENTSOE_API_TOKEN is set), producing a single canonical Parquet file at
+data/raw/combined_nl_load.parquet that the training pipeline reads.
 
 Usage:
-    python scripts/fetch_data.py
-    python scripts/fetch_data.py --start 2015-01-01
-
-Reads ENTSOE_API_TOKEN from environment (or .env).
-Writes data/raw/entsoe_nl_load.parquet (created/appended).
+    python scripts/fetch_data.py                           # combined (default)
+    python scripts/fetch_data.py --source energycharts     # EC only, no token needed
+    python scripts/fetch_data.py --source entsoe           # ENTSO-E only (needs token)
+    python scripts/fetch_data.py --start 2015-01-01        # specify backfill start
 """
 from __future__ import annotations
 
@@ -20,36 +23,98 @@ from dotenv import load_dotenv
 # Make src/ importable when running as a script
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from lstm_nl.data.entsoe import fetch_nl_load  # noqa: E402
+from lstm_nl.data.combined import (  # noqa: E402
+    COMBINED_FILENAME,
+    ENERGYCHARTS_FILENAME,
+    ENTSOE_FILENAME,
+    fetch_combined_load,
+)
+from lstm_nl.data.energycharts import fetch_nl_load as fetch_ec  # noqa: E402
+from lstm_nl.data.entsoe import fetch_nl_load as fetch_entsoe  # noqa: E402
+from lstm_nl.data.preprocess import normalize_load_df  # noqa: E402
 
-DEFAULT_CACHE = Path("data/raw/entsoe_nl_load.parquet")
+DEFAULT_CACHE_DIR = Path("data/raw")
 DEFAULT_START = "2015-01-01"
+SOURCES = ("combined", "energycharts", "entsoe")
+
+
+def _print_summary(df: pd.DataFrame, label: str) -> None:
+    print(f"\n--- {label} ---")
+    print(f"  Rows:       {len(df):,}")
+    if len(df) > 0:
+        print(f"  Range:      {df.index.min()} → {df.index.max()}")
+        nans = int(df["load"].isna().sum())
+        print(f"  NaN count:  {nans:,}")
 
 
 def main() -> int:
     load_dotenv()
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--source",
+        choices=SOURCES,
+        default="combined",
+        help="Which data source to fetch (default: combined)",
+    )
     parser.add_argument("--start", default=DEFAULT_START, help="ISO date, default 2015-01-01")
     parser.add_argument(
         "--end",
         default=None,
         help="ISO date (exclusive). Default: now, rounded down to the hour.",
     )
-    parser.add_argument("--cache", default=str(DEFAULT_CACHE))
+    parser.add_argument(
+        "--cache-dir",
+        default=str(DEFAULT_CACHE_DIR),
+        help=f"Output directory (default {DEFAULT_CACHE_DIR})",
+    )
     args = parser.parse_args()
 
-    token = os.environ.get("ENTSOE_API_TOKEN")
-    if not token:
-        print("ERROR: ENTSOE_API_TOKEN not set (see .env.example).", file=sys.stderr)
-        return 2
-
+    cache_dir = Path(args.cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
     start = pd.Timestamp(args.start, tz="UTC")
     end = pd.Timestamp(args.end, tz="UTC") if args.end else pd.Timestamp.utcnow().floor("h")
+    token = os.environ.get("ENTSOE_API_TOKEN")
 
-    print(f"Fetching NL load from {start} to {end} ...")
-    df = fetch_nl_load(token=token, cache_path=args.cache, start=start, end=end)
-    print(f"Cache now has {len(df):,} rows: {df.index.min()} → {df.index.max()}")
-    print(f"NaN count: {int(df['load'].isna().sum())}")
+    # Fail-fast token check before any network I/O
+    if args.source == "entsoe" and not token:
+        print("ERROR: --source entsoe requires ENTSOE_API_TOKEN (see .env.example).", file=sys.stderr)
+        return 2
+
+    print(f"Fetching NL load: source={args.source}, range={start} → {end}")
+
+    if args.source == "combined":
+        df, stats = fetch_combined_load(
+            entsoe_token=token,
+            cache_dir=cache_dir,
+            start=start,
+            end=end,
+        )
+        print("\n--- Combined sources ---")
+        for name, n in stats.rows_per_source.items():
+            print(f"  {name:<14} {n:,} rows")
+        print(f"  overlap:       {stats.overlap:,} timestamps")
+        print(f"  disagreements: {stats.disagreements:,} (sources differ on the same timestamp)")
+        _print_summary(df, f"Output → {cache_dir / COMBINED_FILENAME}")
+
+    elif args.source == "energycharts":
+        raw = fetch_ec(
+            cache_path=cache_dir / ENERGYCHARTS_FILENAME,
+            start=start,
+            end=end,
+        )
+        df = normalize_load_df(raw)
+        _print_summary(df, f"Output → {cache_dir / ENERGYCHARTS_FILENAME}")
+
+    elif args.source == "entsoe":
+        raw = fetch_entsoe(
+            token=token,
+            cache_path=cache_dir / ENTSOE_FILENAME,
+            start=start,
+            end=end,
+        )
+        df = normalize_load_df(raw)
+        _print_summary(df, f"Output → {cache_dir / ENTSOE_FILENAME}")
+
     return 0
 
 
