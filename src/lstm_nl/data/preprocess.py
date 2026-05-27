@@ -59,24 +59,11 @@ def normalize_load_df(df: pd.DataFrame) -> pd.DataFrame:
     # 4. sort
     out = out.sort_index()
 
-    # 5. resample to hourly mean if finer-grained
-    if len(out) >= 2:
-        inferred = None
-        if len(out) >= 3:
-            try:
-                inferred = pd.infer_freq(out.index)
-            except ValueError:
-                inferred = None
-        if inferred is None and len(out) >= 2:
-            # Fallback: compute median timedelta to detect sub-hourly resolution
-            delta = (out.index[1] - out.index[0]).total_seconds()
-            if delta < 3600:
-                inferred = f"{int(delta)}s"
-        if inferred and inferred != "h":
-            offset = pd.tseries.frequencies.to_offset(inferred)
-            hour_offset = pd.Timedelta(hours=1)
-            if offset is not None and offset < hour_offset:
-                out = out.resample("h").mean()
+    # 5. enforce hourly resolution (the canonical contract).
+    # Always resample: sub-hourly data is averaged into the containing hour;
+    # already-hourly data is unchanged; gaps become explicit NaN rows.
+    if not out.empty:
+        out = out.resample("h").mean()
 
     return out
 
