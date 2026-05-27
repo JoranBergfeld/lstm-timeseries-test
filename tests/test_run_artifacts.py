@@ -50,3 +50,33 @@ def test_save_final_metrics(tmp_path: Path):
     d = json.loads((art.run_dir / "final_metrics.json").read_text())
     assert d["mae"] == 100.0
     assert d["per_horizon_mae"] == [10, 20, 30]
+
+
+from lstm_nl.analysis.runs import list_runs, load_run as analysis_load_run
+
+
+def test_list_runs_finds_artifact_dirs(tmp_path: Path):
+    # Two run dirs (created via RunArtifacts)
+    a = RunArtifacts.create(tmp_path, _cfg("a"))
+    b = RunArtifacts.create(tmp_path, _cfg("b"))
+    a.append_epoch_metrics({"epoch": 1, "train_loss": 0.5, "val_loss": 0.6, "lr": 1e-3})
+    b.append_epoch_metrics({"epoch": 1, "train_loss": 0.4, "val_loss": 0.5, "lr": 1e-3})
+    # A non-run directory should be ignored
+    (tmp_path / "not_a_run").mkdir()
+
+    rows = list_runs(tmp_path)
+    names = {r["run_name"] for r in rows}
+    assert names == {"a", "b"}
+    for r in rows:
+        assert "best_val_loss" in r
+        assert r["best_val_loss"] > 0
+
+
+def test_load_run_returns_full_payload(tmp_path: Path):
+    a = RunArtifacts.create(tmp_path, _cfg("z"))
+    a.append_epoch_metrics({"epoch": 1, "train_loss": 0.5, "val_loss": 0.6, "lr": 1e-3})
+    a.save_final_metrics({"mae": 100.0, "rmse": 150.0, "mape": 0.05, "per_horizon_mae": [10] * 24})
+    payload = analysis_load_run(a.run_dir)
+    assert payload["config"].run_name == "z"
+    assert len(payload["metrics"]) == 1
+    assert payload["final_metrics"]["mae"] == 100.0
