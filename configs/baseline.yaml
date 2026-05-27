@@ -23,6 +23,9 @@ early_stopping_patience: 7
 gradient_clip_norm: 1.0
 loss_function: mse
 
+# Runtime: parallel data loading (4-8 workers is good on a multi-core laptop)
+dataloader_num_workers: 4
+
 # Split
 train_start: "2015-01-01"
 train_end: "2023-01-01"

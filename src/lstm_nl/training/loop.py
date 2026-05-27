@@ -97,9 +97,18 @@ def train_one_run(
     test_ds = LoadWindowDataset(test_feats, input_seq_len=cfg.input_seq_len, forecast_horizon=cfg.forecast_horizon)
     log.info("Windows  train=%d  val=%d  test=%d", len(train_ds), len(val_ds), len(test_ds))
 
-    train_loader = DataLoader(train_ds, batch_size=cfg.batch_size, shuffle=True, drop_last=True)
-    val_loader = DataLoader(val_ds, batch_size=cfg.batch_size, shuffle=False)
-    test_loader = DataLoader(test_ds, batch_size=cfg.batch_size, shuffle=False)
+    # DataLoader parallelism: workers prepare batches in background while the
+    # main process runs the model. persistent_workers keeps them alive between
+    # epochs (avoids respawn cost). pin_memory speeds host→GPU transfer on CUDA
+    # and is a harmless no-op on MPS/CPU.
+    loader_kwargs = dict(
+        num_workers=cfg.dataloader_num_workers,
+        persistent_workers=cfg.dataloader_num_workers > 0,
+        pin_memory=device_t.type == "cuda",
+    )
+    train_loader = DataLoader(train_ds, batch_size=cfg.batch_size, shuffle=True, drop_last=True, **loader_kwargs)
+    val_loader = DataLoader(val_ds, batch_size=cfg.batch_size, shuffle=False, **loader_kwargs)
+    test_loader = DataLoader(test_ds, batch_size=cfg.batch_size, shuffle=False, **loader_kwargs)
 
     # --- Model ---
     model = LSTMForecaster(

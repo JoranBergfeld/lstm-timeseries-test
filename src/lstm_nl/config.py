@@ -40,6 +40,11 @@ class Config(BaseModel, extra="forbid"):
     gradient_clip_norm: float = 1.0
     loss_function: LossName = "mse"
 
+    # Runtime
+    # DataLoader background-worker count. 0 = main-process (default for tests);
+    # 4-8 is typically a good range on a multi-core laptop.
+    dataloader_num_workers: int = 0
+
     # Data split (ISO dates, inclusive starts, exclusive ends)
     train_start: str = "2015-01-01"
     train_end: str = "2023-01-01"
