@@ -1,0 +1,78 @@
+"""Typed config schema, YAML loading, and CLI overrides."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, Field, ValidationError
+
+
+OptimizerName = Literal["adam", "adamw", "sgd", "rmsprop"]
+SchedulerName = Literal["none", "plateau", "cosine", "step", "onecycle"]
+LossName = Literal["mse", "mae", "huber"]
+
+
+class Config(BaseModel, extra="forbid"):
+    # Bookkeeping
+    run_name: str
+    tags: list[str] = Field(default_factory=list)
+    seed: int = 42
+
+    # Architecture
+    hidden_dim: int = 128
+    n_layers: int = 2
+    dropout: float = 0.0
+    input_seq_len: int = 168
+    forecast_horizon: int = 24
+
+    # Training
+    optimizer: OptimizerName = "adamw"
+    learning_rate: float = 1e-3
+    weight_decay: float = 1e-5
+    lr_scheduler: SchedulerName = "plateau"
+    lr_scheduler_factor: float = 0.5
+    lr_scheduler_patience: int = 3
+    batch_size: int = 128
+    n_epochs: int = 50
+    early_stopping_patience: int = 7
+    gradient_clip_norm: float = 1.0
+    loss_function: LossName = "mse"
+
+    # Data split (ISO dates, inclusive starts, exclusive ends)
+    train_start: str = "2015-01-01"
+    train_end: str = "2023-01-01"
+    val_end: str = "2024-01-01"
+    # test_end is "today" implicitly
+
+
+def load_config(path: str | Path) -> Config:
+    """Load and validate a YAML config file."""
+    raw = yaml.safe_load(Path(path).read_text())
+    try:
+        return Config(**raw)
+    except ValidationError as e:
+        raise ValueError(f"Invalid config at {path}:\n{e}") from e
+
+
+def apply_overrides(cfg: Config, overrides: list[str]) -> Config:
+    """Apply `key=value` CLI overrides to a Config, returning a new Config.
+
+    Values are coerced via pydantic's validator (so types match the schema).
+    Unknown keys raise ValueError.
+    """
+    data = cfg.model_dump()
+    field_names = set(Config.model_fields.keys())
+    for ov in overrides:
+        if "=" not in ov:
+            raise ValueError(f"override must look like key=value, got {ov!r}")
+        key, raw_value = ov.split("=", 1)
+        if key not in field_names:
+            raise ValueError(f"unknown config field: {key!r}")
+        # Try YAML parse so e.g. "0.2" → 0.2, "true" → True, "[a,b]" → list
+        try:
+            value = yaml.safe_load(raw_value)
+        except yaml.YAMLError:
+            value = raw_value
+        data[key] = value
+    return Config(**data)
