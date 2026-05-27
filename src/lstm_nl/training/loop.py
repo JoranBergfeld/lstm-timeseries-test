@@ -14,7 +14,7 @@ from torch.utils.data import DataLoader
 
 from lstm_nl.config import Config
 from lstm_nl.data.dataset import LoadWindowDataset, chronological_split, _fill_short_gaps
-from lstm_nl.data.features import Scaler, build_features
+from lstm_nl.data.features import Scaler, build_features, fit_scaler_for_training
 from lstm_nl.eval.metrics import compute_metrics, inverse_scale_load
 from lstm_nl.model.forecaster import LSTMForecaster
 from lstm_nl.training.early_stopping import EarlyStopping
@@ -86,7 +86,6 @@ def train_one_run(
     )
     if len(train_raw) < cfg.input_seq_len + cfg.forecast_horizon:
         raise ValueError("training split too small for the configured window")
-    scaler = Scaler.fit(train_raw)
 
     weather_df = None
     if cfg.weather_data_path:
@@ -94,6 +93,10 @@ def train_one_run(
         if weather_df.index.tz is None:
             weather_df.index = weather_df.index.tz_localize("UTC")
         log.info("Weather: %d rows from %s", len(weather_df), cfg.weather_data_path)
+
+    # Fit scaler stats for every standardizable feature on the training split only.
+    scaler = fit_scaler_for_training(train_raw, weather=weather_df)
+    log.info("Scaler fit on columns: %s", list(scaler.stats.keys()))
 
     train_feats = build_features(train_raw, scaler=scaler, weather=weather_df)
     val_feats = build_features(val_raw, scaler=scaler, weather=weather_df)

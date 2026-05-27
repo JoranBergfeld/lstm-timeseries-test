@@ -41,7 +41,7 @@ def test_full_feature_columns_includes_weather():
 def test_build_features_without_weather_returns_base():
     idx = pd.date_range("2024-01-01", periods=5, freq="h", tz="UTC")
     df = pd.DataFrame({"load": [100, 200, 300, 400, 500]}, index=idx, dtype=float)
-    sc = Scaler(load_mean=300.0, load_std=100.0)
+    sc = Scaler(stats={"load": (300.0, 100.0)})
     out = build_features(df, scaler=sc)
     assert list(out.columns) == BASE_FEATURE_COLUMNS
     # daylight_hours for early January in NL should be 7-9 hours
@@ -55,7 +55,7 @@ def test_build_features_with_weather_returns_full():
     weather = pd.DataFrame(
         {c: [1.0, 2.0, 3.0, 4.0, 5.0] for c in WEATHER_COLUMNS}, index=idx
     )
-    sc = Scaler(load_mean=300.0, load_std=100.0)
+    sc = Scaler(stats={"load": (300.0, 100.0)})
     out = build_features(df, scaler=sc, weather=weather)
     assert list(out.columns) == FEATURE_COLUMNS
     assert out["temperature_2m"].iloc[2] == 3.0
@@ -65,7 +65,7 @@ def test_build_features_weather_missing_columns_raises():
     idx = pd.date_range("2024-01-01", periods=3, freq="h", tz="UTC")
     df = pd.DataFrame({"load": [100.0, 200.0, 300.0]}, index=idx)
     weather = pd.DataFrame({"temperature_2m": [10.0, 11.0, 12.0]}, index=idx)
-    sc = Scaler(load_mean=200.0, load_std=100.0)
+    sc = Scaler(stats={"load": (200.0, 100.0)})
     with pytest.raises(ValueError, match="missing columns"):
         build_features(df, scaler=sc, weather=weather)
 
@@ -76,7 +76,7 @@ def test_build_features_weather_misaligned_index_fills_nan():
     weather_idx = pd.date_range("2024-01-01 02:00", periods=2, freq="h", tz="UTC")
     df = pd.DataFrame({"load": [100.0] * 5}, index=load_idx)
     weather = pd.DataFrame({c: [1.0, 2.0] for c in WEATHER_COLUMNS}, index=weather_idx)
-    sc = Scaler(load_mean=100.0, load_std=1.0)
+    sc = Scaler(stats={"load": (100.0, 1.0)})
     out = build_features(df, scaler=sc, weather=weather)
     # Rows 0, 1, 4 should have NaN weather; rows 2, 3 should have values
     assert out["temperature_2m"].isna().tolist() == [True, True, False, False, True]
@@ -87,7 +87,7 @@ def test_daylight_hours_is_per_local_day_constant():
     # Both are within local NL day 2024-06-21 (CEST = UTC+2 → 06:00 and 16:00 AMS)
     idx = pd.DatetimeIndex(["2024-06-21 04:00", "2024-06-21 14:00"], tz="UTC")
     df = pd.DataFrame({"load": [100.0, 100.0]}, index=idx)
-    sc = Scaler(load_mean=100.0, load_std=1.0)
+    sc = Scaler(stats={"load": (100.0, 1.0)})
     out = build_features(df, scaler=sc)
     dh = out["daylight_hours"].to_numpy()
     assert dh[0] == dh[1]
@@ -98,7 +98,7 @@ def test_daylight_hours_is_per_local_day_constant():
 def test_daylight_hours_winter_vs_summer_differ():
     idx = pd.DatetimeIndex(["2024-06-21 12:00", "2024-12-21 12:00"], tz="UTC")
     df = pd.DataFrame({"load": [100.0, 100.0]}, index=idx)
-    sc = Scaler(load_mean=100.0, load_std=1.0)
+    sc = Scaler(stats={"load": (100.0, 1.0)})
     out = build_features(df, scaler=sc)
     summer = out["daylight_hours"].iloc[0]
     winter = out["daylight_hours"].iloc[1]
@@ -111,7 +111,7 @@ def test_cyclic_encoding_wraps_correctly():
     # In June, Amsterdam is UTC+2; 21:00 UTC = 23:00 AMS, 22:00 UTC = 00:00 AMS.
     idx = pd.DatetimeIndex(["2024-06-01 21:00", "2024-06-01 22:00"], tz="UTC")
     df = pd.DataFrame({"load": [100.0, 200.0]}, index=idx)
-    out = build_features(df, scaler=Scaler(load_mean=150.0, load_std=50.0))
+    out = build_features(df, scaler=Scaler(stats={"load": (150.0, 50.0)}))
     sin23, cos23 = out.iloc[0]["hour_sin"], out.iloc[0]["hour_cos"]
     sin00, cos00 = out.iloc[1]["hour_sin"], out.iloc[1]["hour_cos"]
     dot = sin23 * sin00 + cos23 * cos00
@@ -122,7 +122,7 @@ def test_cyclic_encoding_wraps_correctly():
 def test_load_is_standardized():
     idx = pd.date_range("2024-01-01", periods=5, freq="h", tz="UTC")
     df = pd.DataFrame({"load": [100, 200, 300, 400, 500]}, index=idx, dtype=float)
-    sc = Scaler(load_mean=300.0, load_std=100.0)
+    sc = Scaler(stats={"load": (300.0, 100.0)})
     out = build_features(df, scaler=sc)
     np.testing.assert_allclose(out["load_scaled"].values, [-2, -1, 0, 1, 2], atol=1e-9)
 
@@ -131,7 +131,7 @@ def test_holiday_flag_for_known_nl_holiday():
     # Kingsday 2024 is April 27
     idx = pd.DatetimeIndex(["2024-04-27 12:00", "2024-04-29 12:00"], tz="UTC")
     df = pd.DataFrame({"load": [100.0, 100.0]}, index=idx)
-    out = build_features(df, scaler=Scaler(load_mean=100.0, load_std=1.0))
+    out = build_features(df, scaler=Scaler(stats={"load": (100.0, 1.0)}))
     assert out.loc[idx[0], "is_holiday"] == 1
     assert out.loc[idx[1], "is_holiday"] == 0
 
@@ -145,7 +145,7 @@ def test_scaler_fit_uses_train_only():
 
 
 def test_scaler_roundtrip_json(tmp_path):
-    sc = Scaler(load_mean=123.4, load_std=56.7)
+    sc = Scaler(stats={"load": (123.4, 56.7)})
     p = tmp_path / "s.json"
     sc.to_json(p)
     sc2 = Scaler.from_json(p)
@@ -153,10 +153,83 @@ def test_scaler_roundtrip_json(tmp_path):
     assert sc2.load_std == 56.7
 
 
-def test_scaler_fit_missing_load_column():
+def test_scaler_fit_missing_column_raises():
+    """When asked to fit a column not in the DataFrame, raise clearly."""
     df = pd.DataFrame({"foo": [1.0, 2.0]}, index=pd.date_range("2024-01-01", periods=2, freq="h", tz="UTC"))
-    with pytest.raises(ValueError, match="load"):
-        Scaler.fit(df)
+    with pytest.raises(ValueError, match="not in DataFrame"):
+        Scaler.fit(df, columns=["load"])
+
+
+def test_scaler_fit_multi_column():
+    df = pd.DataFrame(
+        {"load": [100.0, 200.0, 300.0], "temperature_2m": [5.0, 10.0, 15.0]},
+        index=pd.date_range("2024-01-01", periods=3, freq="h", tz="UTC"),
+    )
+    sc = Scaler.fit(df)
+    assert "load" in sc.stats
+    assert "temperature_2m" in sc.stats
+    assert math.isclose(sc.stats["load"][0], 200.0)
+    assert math.isclose(sc.stats["temperature_2m"][0], 10.0)
+
+
+def test_scaler_transform_passthrough_unknown_column():
+    """Columns the scaler doesn't know about are passed through unchanged."""
+    sc = Scaler(stats={"load": (100.0, 50.0)})
+    vals = np.array([1.0, 2.0, 3.0])
+    out = sc.transform("unknown_col", vals)
+    np.testing.assert_array_equal(out, vals)
+
+
+def test_fit_scaler_for_training_includes_load_and_daylight():
+    from lstm_nl.data.features import fit_scaler_for_training
+
+    idx = pd.date_range("2024-01-01", periods=48, freq="h", tz="UTC")
+    df = pd.DataFrame({"load": np.linspace(8000, 12000, 48)}, index=idx)
+    sc = fit_scaler_for_training(df)
+    assert "load" in sc.stats
+    assert "daylight_hours" in sc.stats
+    # No weather → no weather columns
+    assert "temperature_2m" not in sc.stats
+
+
+def test_fit_scaler_for_training_includes_weather_when_provided():
+    from lstm_nl.data.features import fit_scaler_for_training
+
+    idx = pd.date_range("2024-01-01", periods=48, freq="h", tz="UTC")
+    df = pd.DataFrame({"load": np.linspace(8000, 12000, 48)}, index=idx)
+    weather = pd.DataFrame(
+        {
+            "temperature_2m": np.linspace(0, 10, 48),
+            "shortwave_radiation": np.linspace(0, 500, 48),
+            "cloud_cover": np.linspace(20, 80, 48),
+            "wind_speed_10m": np.linspace(5, 20, 48),
+            "precipitation": np.linspace(0, 2, 48),
+        },
+        index=idx,
+    )
+    sc = fit_scaler_for_training(df, weather=weather)
+    for col in ["load", "daylight_hours", "temperature_2m", "shortwave_radiation",
+                "cloud_cover", "wind_speed_10m", "precipitation"]:
+        assert col in sc.stats, f"missing stat for {col}"
+
+
+def test_build_features_standardizes_weather():
+    """Weather features come out z-scored (mean ≈ 0 on training data)."""
+    from lstm_nl.data.features import fit_scaler_for_training
+
+    idx = pd.date_range("2024-01-01", periods=48, freq="h", tz="UTC")
+    df = pd.DataFrame({"load": np.linspace(8000, 12000, 48)}, index=idx)
+    weather = pd.DataFrame(
+        {c: np.linspace(0, 100, 48) for c in WEATHER_COLUMNS}, index=idx
+    )
+    sc = fit_scaler_for_training(df, weather=weather)
+    out = build_features(df, scaler=sc, weather=weather)
+    # All standardized columns should have mean near 0 and std near 1 on training data
+    for col in ["load_scaled", "daylight_hours", *WEATHER_COLUMNS]:
+        if col == "daylight_hours":
+            continue  # daylight has low variance over 2 days; skip mean check
+        assert abs(out[col].mean()) < 1e-6, f"{col} mean not ~0: {out[col].mean()}"
+        assert abs(out[col].std(ddof=0) - 1.0) < 1e-6, f"{col} std not ~1: {out[col].std(ddof=0)}"
 
 
 def test_scaler_fit_all_nan_load_raises():

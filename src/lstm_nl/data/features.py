@@ -7,12 +7,18 @@ Output: a DataFrame with one of two shapes:
   - BASE_FEATURE_COLUMNS (9 cols) when called without weather
   - FEATURE_COLUMNS (14 cols) when called with weather
 Both preserve canonical column order from FEATURE_COLUMNS.
+
+All continuous features are z-score standardized (mean 0, std 1) using stats fit on
+the training set only. Cyclic (sin/cos) and binary (is_holiday) features are NOT
+standardized — they're already on small bounded ranges. This prevents the
+optimizer being dominated by large-magnitude raw weather values (e.g. solar
+radiation can hit 1000 W/m²).
 """
 from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import holidays
@@ -45,32 +51,74 @@ BASE_FEATURE_COLUMNS: list[str] = [
 # DataFrame; downstream code can subset by selecting columns by name.
 FEATURE_COLUMNS: list[str] = BASE_FEATURE_COLUMNS + WEATHER_COLUMNS
 
+# Columns we standardize (mean 0, std 1, fit on training data).
+# Keys are RAW input column names (what the scaler sees during fit); the load
+# column is named "load" in raw form and becomes "load_scaled" after scaling.
+# Cyclic and is_holiday columns are intentionally excluded — already bounded.
+STANDARDIZABLE_COLUMNS: list[str] = [
+    "load",
+    "daylight_hours",
+    "temperature_2m",
+    "shortwave_radiation",
+    "cloud_cover",
+    "wind_speed_10m",
+    "precipitation",
+]
+
 
 @dataclass
 class Scaler:
-    """Per-feature scaling stats. Only `load` is standardized."""
+    """Per-column z-score scaling stats.
 
-    load_mean: float
-    load_std: float
+    `stats` maps raw input column name → (mean, std). Apply via `transform(col, values)`.
+    """
+
+    stats: dict[str, tuple[float, float]] = field(default_factory=dict)
+
+    @property
+    def load_mean(self) -> float:
+        return self.stats["load"][0]
+
+    @property
+    def load_std(self) -> float:
+        return self.stats["load"][1]
 
     @classmethod
-    def fit(cls, df: pd.DataFrame) -> "Scaler":
-        if "load" not in df.columns:
-            raise ValueError("expected a 'load' column")
-        load = df["load"].to_numpy(dtype=float)
-        load = load[~np.isnan(load)]
-        if load.size == 0:
-            raise ValueError("no finite load values to fit scaler on")
-        mean = float(load.mean())
-        std = float(load.std(ddof=0))
-        if std == 0:
-            raise ValueError("load has zero std; cannot standardize")
-        return cls(load_mean=mean, load_std=std)
+    def fit(cls, df: pd.DataFrame, columns: list[str] | None = None) -> "Scaler":
+        """Fit per-column mean/std on the given DataFrame.
+
+        If `columns` is None, fits on every column in `df`. Otherwise only the
+        named columns (must all be present). NaN values are ignored when
+        computing stats. Raises if any column has no finite values or zero std.
+        """
+        if columns is None:
+            columns = list(df.columns)
+        stats: dict[str, tuple[float, float]] = {}
+        for col in columns:
+            if col not in df.columns:
+                raise ValueError(f"column {col!r} not in DataFrame ({list(df.columns)})")
+            vals = df[col].to_numpy(dtype=float)
+            vals = vals[~np.isnan(vals)]
+            if vals.size == 0:
+                raise ValueError(f"no finite values for column {col!r}")
+            mean = float(vals.mean())
+            std = float(vals.std(ddof=0))
+            if std == 0:
+                raise ValueError(f"column {col!r} has zero std; cannot standardize")
+            stats[col] = (mean, std)
+        return cls(stats=stats)
+
+    def transform(self, col: str, values: np.ndarray) -> np.ndarray:
+        """Apply standardization for `col`. Passthrough if no stats for `col`."""
+        if col not in self.stats:
+            return values
+        mean, std = self.stats[col]
+        return (values - mean) / std
 
     def to_json(self, path: str | Path) -> None:
         Path(path).write_text(
             json.dumps(
-                {"load_mean": self.load_mean, "load_std": self.load_std},
+                {"stats": {k: list(v) for k, v in self.stats.items()}},
                 indent=2,
                 allow_nan=False,
             )
@@ -79,7 +127,13 @@ class Scaler:
     @classmethod
     def from_json(cls, path: str | Path) -> "Scaler":
         d = json.loads(Path(path).read_text())
-        return cls(load_mean=d["load_mean"], load_std=d["load_std"])
+        # Tolerate both old-format ({"load_mean": x, "load_std": y}) and new-format
+        # ({"stats": {"load": [x, y], ...}}) JSON for backward compat with old runs.
+        if "stats" in d:
+            stats = {k: tuple(v) for k, v in d["stats"].items()}
+        else:
+            stats = {"load": (d["load_mean"], d["load_std"])}
+        return cls(stats=stats)
 
 
 def _cyclic(values: np.ndarray, period: int) -> tuple[np.ndarray, np.ndarray]:
@@ -105,6 +159,50 @@ def _daylight_hours(local_index: pd.DatetimeIndex, latitude: float = _DEFAULT_LA
     return 2.0 * hour_angle * 12.0 / math.pi  # convert to hours
 
 
+def fit_scaler_for_training(
+    train_load: pd.DataFrame,
+    *,
+    weather: pd.DataFrame | None = None,
+    latitude: float = _DEFAULT_LATITUDE,
+) -> Scaler:
+    """Fit a Scaler on every standardizable feature derivable from the training data.
+
+    - Always fits "load" (from train_load["load"]) and "daylight_hours" (computed
+      from train_load's index in local NL time).
+    - If `weather` is provided, also fits each column in WEATHER_COLUMNS.
+      Only timestamps overlapping `train_load.index` contribute to the fit.
+
+    This is the recommended entry point for the training loop: pass the training
+    split (raw load + raw weather) and get back a scaler ready for build_features().
+    """
+    if "load" not in train_load.columns:
+        raise ValueError("train_load must have a 'load' column")
+    if train_load.index.tz is None:
+        raise ValueError("train_load index must be tz-aware")
+
+    local = train_load.index.tz_convert("Europe/Amsterdam")
+    fit_df = pd.DataFrame(
+        {
+            "load": train_load["load"].to_numpy(dtype=float),
+            "daylight_hours": _daylight_hours(local, latitude=latitude),
+        },
+        index=train_load.index,
+    )
+
+    if weather is not None:
+        if weather.index.tz is None:
+            raise ValueError("weather index must be tz-aware")
+        missing = [c for c in WEATHER_COLUMNS if c not in weather.columns]
+        if missing:
+            raise ValueError(f"weather DataFrame missing columns: {missing}")
+        weather_aligned = weather[WEATHER_COLUMNS].reindex(train_load.index)
+        for c in WEATHER_COLUMNS:
+            fit_df[c] = weather_aligned[c].to_numpy(dtype=float)
+
+    columns_to_fit = [c for c in STANDARDIZABLE_COLUMNS if c in fit_df.columns]
+    return Scaler.fit(fit_df, columns=columns_to_fit)
+
+
 def build_features(
     df: pd.DataFrame,
     *,
@@ -119,6 +217,9 @@ def build_features(
     The weather DataFrame must have a tz-aware index (UTC) and contain all
     columns in WEATHER_COLUMNS. It is reindexed onto `df`'s index — missing
     timestamps become NaN, which downstream Dataset windowing will skip.
+
+    All continuous features are standardized via `scaler`. The scaler must have
+    been fit on the training split for these columns (use fit_scaler_for_training).
     """
     if df.index.tz is None:
         raise ValueError("index must be tz-aware (UTC)")
@@ -135,8 +236,9 @@ def build_features(
     nl_holidays = holidays.country_holidays("NL")
     is_holiday = np.array([1 if d in nl_holidays else 0 for d in local.date], dtype=np.int8)
 
-    load_scaled = (df["load"].to_numpy(dtype=float) - scaler.load_mean) / scaler.load_std
-    daylight = _daylight_hours(local)
+    raw_load = df["load"].to_numpy(dtype=float)
+    load_scaled = scaler.transform("load", raw_load)
+    daylight = scaler.transform("daylight_hours", _daylight_hours(local))
 
     cols: dict[str, np.ndarray] = {
         "load_scaled": load_scaled,
@@ -156,10 +258,9 @@ def build_features(
         missing = [c for c in WEATHER_COLUMNS if c not in weather.columns]
         if missing:
             raise ValueError(f"weather DataFrame missing columns: {missing}")
-        # Align to load index. Missing timestamps become NaN; the Dataset will skip them.
         weather_aligned = weather[WEATHER_COLUMNS].reindex(df.index)
         for c in WEATHER_COLUMNS:
-            cols[c] = weather_aligned[c].to_numpy(dtype=float)
+            cols[c] = scaler.transform(c, weather_aligned[c].to_numpy(dtype=float))
         output_cols = FEATURE_COLUMNS
     else:
         output_cols = BASE_FEATURE_COLUMNS
