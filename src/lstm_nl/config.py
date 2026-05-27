@@ -58,6 +58,24 @@ class Config(BaseModel, extra="forbid"):
     # When None, only BASE_FEATURE_COLUMNS (9 cols, no weather) are available.
     weather_data_path: str | None = None
 
+    # --- Augmentation (training only; val/test always run un-augmented) ---
+    # Training-window subsample stride. 1 (default) = every valid start. Higher
+    # values reduce sample correlation (consecutive stride=1 windows share all
+    # but 1 timestep). Set to 6 or 24 to reduce overfitting from redundant data.
+    window_stride: int = 1
+    # Multiplicative jitter on the load channel (input + target). E.g. 0.03 →
+    # each training window is scaled by a uniform factor in [0.97, 1.03].
+    # Simulates year-over-year demand drift and gauge calibration variation.
+    multiplicative_jitter: float = 0.0
+    # Additive Gaussian noise on the load channel of the INPUT only (target stays
+    # clean). Std is in standardized-space units (the load is z-scored to ~N(0,1)).
+    # E.g. 0.02 ≈ ~2% of load std ≈ ~250 MW.
+    load_noise_std: float = 0.0
+    # MixUp regularization. 0 = disabled. Positive values sample λ from
+    # Beta(α, α) per batch and form x_mixed = λx + (1-λ)x_perm, y_mixed = λy + (1-λ)y_perm.
+    # Standard values: 0.1–0.4 (smaller = closer to no mixing).
+    mixup_alpha: float = 0.0
+
     # Data split (ISO dates, inclusive starts, exclusive ends)
     train_start: str = "2015-01-01"
     train_end: str = "2023-01-01"

@@ -1,0 +1,39 @@
+# Retry of wider_with_weather, this time with augmentation to combat the
+# extreme overfitting we observed (train loss 0.004, val loss 0.084 → 22× gap).
+# Stack: MixUp + multiplicative jitter + load noise + stride increase.
+run_name: wider_weather_aug
+tags: [combined, weather, augmentation]
+seed: 42
+
+# Architecture (from wider_hidden + weather)
+hidden_dim: 256
+n_layers: 2
+dropout: 0.1
+input_seq_len: 168
+forecast_horizon: 24
+
+optimizer: adamw
+learning_rate: 0.001
+weight_decay: 0.00001
+lr_scheduler: plateau
+lr_scheduler_factor: 0.5
+lr_scheduler_patience: 3
+batch_size: 128
+n_epochs: 50
+early_stopping_patience: 10  # give augmented training more room to find a plateau
+gradient_clip_norm: 1.0
+loss_function: mse
+
+dataloader_num_workers: 4
+
+weather_data_path: data/raw/openmeteo_nl_weather.parquet
+
+# Augmentation stack
+window_stride: 6              # cuts effective training set ~6x, breaks window correlation
+multiplicative_jitter: 0.03   # uniform [0.97, 1.03] on load channel + target
+load_noise_std: 0.02          # additive Gaussian on load input (z-scored space)
+mixup_alpha: 0.2              # Beta(0.2, 0.2) — U-shaped, light mixing
+
+train_start: "2015-01-01"
+train_end: "2023-01-01"
+val_end: "2024-01-01"

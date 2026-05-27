@@ -129,3 +129,84 @@ def test_input_columns_target_still_comes_from_load():
     # Y should equal feats.iloc[10:15]['load_scaled']
     expected_y = feats["load_scaled"].iloc[10:15].to_numpy(dtype=np.float32)
     np.testing.assert_allclose(y.numpy(), expected_y)
+
+
+def test_stride_subsamples_valid_starts():
+    feats = _hourly_df(200)
+    ds_full = LoadWindowDataset(feats, input_seq_len=10, forecast_horizon=5)
+    ds_stride = LoadWindowDataset(feats, input_seq_len=10, forecast_horizon=5, stride=6)
+    # Stride 6 ≈ 1/6 the windows
+    assert len(ds_stride) == (len(ds_full) + 5) // 6
+    # First window is the same (stride starts at 0)
+    x_full, y_full = ds_full[0]
+    x_stride, y_stride = ds_stride[0]
+    np.testing.assert_allclose(x_full.numpy(), x_stride.numpy())
+
+
+def test_stride_rejects_zero_and_negative():
+    feats = _hourly_df(50)
+    with pytest.raises(ValueError, match="stride must be >= 1"):
+        LoadWindowDataset(feats, input_seq_len=5, forecast_horizon=3, stride=0)
+
+
+def test_augment_default_is_deterministic():
+    """augment=False (default) means repeated __getitem__ returns identical tensors."""
+    feats = _hourly_df(50)
+    ds = LoadWindowDataset(
+        feats, input_seq_len=10, forecast_horizon=5,
+        multiplicative_jitter=0.1, load_noise_std=0.1,  # ignored without augment
+    )
+    x1, y1 = ds[0]
+    x2, y2 = ds[0]
+    np.testing.assert_array_equal(x1.numpy(), x2.numpy())
+    np.testing.assert_array_equal(y1.numpy(), y2.numpy())
+
+
+def test_multiplicative_jitter_only_affects_load_channel():
+    feats = _hourly_df(50)
+    np.random.seed(0)
+    ds = LoadWindowDataset(
+        feats, input_seq_len=10, forecast_horizon=5,
+        augment=True, multiplicative_jitter=0.1,
+    )
+    # load_scaled is column 0 in _hourly_df
+    x, y = ds[0]
+    expected = feats.iloc[:10].to_numpy(dtype=np.float32)
+    # Load channel (col 0) is scaled by some factor; other 7 cols are unchanged
+    for col_idx in range(1, 8):
+        np.testing.assert_allclose(x.numpy()[:, col_idx], expected[:, col_idx])
+    # Load channel differs from raw
+    assert not np.allclose(x.numpy()[:, 0], expected[:, 0])
+    # Recover the multiplicative factor from a non-zero row (load_scaled at row 0 is 0)
+    factor = x.numpy()[5, 0] / expected[5, 0]
+    expected_y = feats["load_scaled"].iloc[10:15].to_numpy(dtype=np.float32) * factor
+    np.testing.assert_allclose(y.numpy(), expected_y, rtol=1e-5)
+
+
+def test_load_noise_std_only_affects_input_not_target():
+    feats = _hourly_df(50)
+    np.random.seed(0)
+    ds = LoadWindowDataset(
+        feats, input_seq_len=10, forecast_horizon=5,
+        augment=True, load_noise_std=0.5,
+    )
+    x, y = ds[0]
+    expected_x = feats.iloc[:10].to_numpy(dtype=np.float32)
+    # Load input channel changed; target unchanged
+    assert not np.allclose(x.numpy()[:, 0], expected_x[:, 0])
+    expected_y = feats["load_scaled"].iloc[10:15].to_numpy(dtype=np.float32)
+    np.testing.assert_array_equal(y.numpy(), expected_y)
+
+
+def test_augment_no_op_when_load_not_in_input_columns():
+    """If load_scaled isn't an input feature, jitter and noise are silently skipped."""
+    feats = _hourly_df(50)
+    ds = LoadWindowDataset(
+        feats, input_seq_len=10, forecast_horizon=5,
+        input_columns=["hour_sin", "hour_cos"],
+        augment=True, multiplicative_jitter=0.5, load_noise_std=0.5,
+    )
+    # Inputs are deterministic (no load channel to perturb)
+    x1, _ = ds[0]
+    x2, _ = ds[0]
+    np.testing.assert_array_equal(x1.numpy(), x2.numpy())

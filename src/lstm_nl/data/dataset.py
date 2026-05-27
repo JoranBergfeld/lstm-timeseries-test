@@ -61,6 +61,10 @@ class LoadWindowDataset(Dataset):
         input_seq_len: int,
         forecast_horizon: int,
         input_columns: list[str] | None = None,
+        stride: int = 1,
+        augment: bool = False,
+        multiplicative_jitter: float = 0.0,
+        load_noise_std: float = 0.0,
     ):
         # Accept any subset of FEATURE_COLUMNS in canonical order.
         feat_cols = list(feats.columns)
@@ -76,10 +80,16 @@ class LoadWindowDataset(Dataset):
             )
         if LOAD_COL not in feat_cols:
             raise ValueError(f"feats must include '{LOAD_COL}' for the Y target")
+        if stride < 1:
+            raise ValueError(f"stride must be >= 1, got {stride}")
 
         self.input_seq_len = input_seq_len
         self.forecast_horizon = forecast_horizon
         self.input_columns = list(input_columns) if input_columns else list(feat_cols)
+        self.stride = stride
+        self.augment = augment
+        self.multiplicative_jitter = float(multiplicative_jitter)
+        self.load_noise_std = float(load_noise_std)
 
         unknown_input = [c for c in self.input_columns if c not in feat_cols]
         if unknown_input:
@@ -96,6 +106,10 @@ class LoadWindowDataset(Dataset):
         self._input_idx = np.array(
             [feat_cols.index(c) for c in self.input_columns], dtype=np.int64
         )
+        # Position of load_scaled within the subsetted input array (or None if absent).
+        self._load_input_pos: int | None = (
+            self.input_columns.index(LOAD_COL) if LOAD_COL in self.input_columns else None
+        )
 
         # Compute valid window starts (no NaN inside the window — checked over
         # ALL columns, even ones not used as model input, so a corrupt row is
@@ -109,7 +123,11 @@ class LoadWindowDataset(Dataset):
         ends = np.arange(window_len, self._n + 1)
         nan_count = cum[ends] - cum[ends - window_len]
         valid_mask = nan_count == 0
-        self._valid_starts = np.flatnonzero(valid_mask).astype(np.int64)
+        valid = np.flatnonzero(valid_mask).astype(np.int64)
+        # Apply training stride subsampling.
+        if stride > 1:
+            valid = valid[::stride]
+        self._valid_starts = valid
 
     @property
     def input_dim(self) -> int:
@@ -127,4 +145,22 @@ class LoadWindowDataset(Dataset):
             start + self.input_seq_len : start + self.input_seq_len + self.forecast_horizon,
             self._load_idx,
         ]
+
+        # Augmentations apply only when augment=True (training datasets opt in).
+        # We modify a copy so the cached _arr is never mutated.
+        if self.augment and self._load_input_pos is not None and (
+            self.multiplicative_jitter > 0 or self.load_noise_std > 0
+        ):
+            x = x.copy()
+            y = y.copy()
+            if self.multiplicative_jitter > 0:
+                # Uniform sample in [1 - j, 1 + j]
+                factor = 1.0 + (np.random.rand() * 2.0 - 1.0) * self.multiplicative_jitter
+                x[:, self._load_input_pos] *= factor
+                y *= factor
+            if self.load_noise_std > 0:
+                # Additive Gaussian noise on the load INPUT only (target stays clean).
+                noise = np.random.randn(x.shape[0]).astype(np.float32) * self.load_noise_std
+                x[:, self._load_input_pos] += noise
+
         return torch.from_numpy(x).clone(), torch.from_numpy(y).clone()

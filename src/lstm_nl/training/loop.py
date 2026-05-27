@@ -102,14 +102,22 @@ def train_one_run(
     val_feats = build_features(val_raw, scaler=scaler, weather=weather_df)
     test_feats = build_features(test_raw, scaler=scaler, weather=weather_df)
 
-    ds_kwargs = dict(
+    base_ds_kwargs = dict(
         input_seq_len=cfg.input_seq_len,
         forecast_horizon=cfg.forecast_horizon,
         input_columns=cfg.input_features,
     )
-    train_ds = LoadWindowDataset(train_feats, **ds_kwargs)
-    val_ds = LoadWindowDataset(val_feats, **ds_kwargs)
-    test_ds = LoadWindowDataset(test_feats, **ds_kwargs)
+    # Train dataset gets augmentation + stride; val/test always run un-augmented at stride=1.
+    train_ds = LoadWindowDataset(
+        train_feats,
+        **base_ds_kwargs,
+        stride=cfg.window_stride,
+        augment=(cfg.multiplicative_jitter > 0 or cfg.load_noise_std > 0),
+        multiplicative_jitter=cfg.multiplicative_jitter,
+        load_noise_std=cfg.load_noise_std,
+    )
+    val_ds = LoadWindowDataset(val_feats, **base_ds_kwargs)
+    test_ds = LoadWindowDataset(test_feats, **base_ds_kwargs)
     log.info(
         "Windows  train=%d  val=%d  test=%d  input_dim=%d (features=%s)",
         len(train_ds), len(val_ds), len(test_ds), train_ds.input_dim,
@@ -152,6 +160,16 @@ def train_one_run(
         running, count = 0.0, 0
         for x, y in train_loader:
             x, y = x.to(device_t), y.to(device_t)
+            # MixUp: per-batch convex combination of paired samples (input + target).
+            # λ ~ Beta(α, α): for α<1 this is U-shaped (favors near-0 or near-1),
+            # which keeps most mixed samples close to a single source.
+            if cfg.mixup_alpha > 0:
+                lam = float(
+                    torch.distributions.Beta(cfg.mixup_alpha, cfg.mixup_alpha).sample().item()
+                )
+                perm = torch.randperm(x.size(0), device=device_t)
+                x = lam * x + (1.0 - lam) * x[perm]
+                y = lam * y + (1.0 - lam) * y[perm]
             optimizer.zero_grad()
             out = model(x)
             loss = loss_fn(out, y)
