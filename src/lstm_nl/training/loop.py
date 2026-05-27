@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import torch
 from torch.nn.utils import clip_grad_norm_
-from torch.optim.lr_scheduler import ReduceLROnPlateau
+from torch.optim.lr_scheduler import OneCycleLR, ReduceLROnPlateau
 from torch.utils.data import DataLoader
 
 from lstm_nl.config import Config
@@ -68,6 +68,9 @@ def train_one_run(
         raw.index = raw.index.tz_localize("UTC")
     raw = _fill_short_gaps(raw, max_gap=3)
 
+    train_start_ts = pd.Timestamp(cfg.train_start, tz="UTC")
+    raw = raw[raw.index >= train_start_ts]
+
     # Split RAW first so the scaler only sees training data
     train_raw, val_raw, test_raw = chronological_split(
         raw, train_end=cfg.train_end, val_end=cfg.val_end
@@ -91,7 +94,7 @@ def train_one_run(
 
     # --- Model ---
     model = LSTMForecaster(
-        input_dim=8,
+        input_dim=train_feats.shape[1],
         hidden_dim=cfg.hidden_dim,
         n_layers=cfg.n_layers,
         forecast_horizon=cfg.forecast_horizon,
@@ -118,6 +121,8 @@ def train_one_run(
             loss.backward()
             clip_grad_norm_(model.parameters(), cfg.gradient_clip_norm)
             optimizer.step()
+            if isinstance(scheduler, OneCycleLR):
+                scheduler.step()  # OneCycleLR must step per-batch
             running += float(loss.item()) * x.size(0)
             count += x.size(0)
         train_loss = running / max(count, 1)
@@ -128,17 +133,22 @@ def train_one_run(
         log.info("Epoch %d  train=%.5f  val=%.5f  lr=%.2e", epoch, train_loss, val_loss, lr)
         art.append_epoch_metrics({"epoch": epoch, "train_loss": train_loss, "val_loss": val_loss, "lr": lr})
 
-        if early.is_best(val_loss):
-            art.save_best_checkpoint(model)
+        # Capture "is this the best so far" BEFORE should_stop modifies state.
+        was_best = (val_loss + early.min_delta) < early.best
 
         if isinstance(scheduler, ReduceLROnPlateau):
             scheduler.step(val_loss)
-        elif scheduler is not None:
+        elif scheduler is not None and not isinstance(scheduler, OneCycleLR):
             scheduler.step()
 
         if early.should_stop(val_loss):
             log.info("Early stopping at epoch %d (best val=%.5f)", epoch, early.best)
+            if was_best:
+                art.save_best_checkpoint(model)
             break
+
+        if was_best:
+            art.save_best_checkpoint(model)
 
     # --- Final evaluation on test set with the best checkpoint ---
     model.load_state_dict(torch.load(art.run_dir / "checkpoint_best.pt", weights_only=True))
