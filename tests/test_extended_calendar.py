@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from lstm_nl.data.extended_calendar import compute_hour_of_week_cyclic, compute_is_weekend, load_school_holidays
+from lstm_nl.data.extended_calendar import compute_days_to_next_holiday, compute_hour_of_week_cyclic, compute_is_weekend, load_school_holidays
 
 FIXTURE = Path(__file__).parent / "fixtures" / "test_school_holidays.json"
 
@@ -80,3 +80,38 @@ def test_hour_of_week_monday_midnight_is_zero_angle():
     sin, cos = compute_hour_of_week_cyclic(idx)
     assert math.isclose(sin[0], 0.0, abs_tol=1e-12)
     assert math.isclose(cos[0], 1.0, abs_tol=1e-12)
+
+
+def test_days_to_next_holiday_kingsday_sequence_2024():
+    # King's Day NL 2024 is Saturday Apr 27. The 7 preceding days should descend 7→1,
+    # the day itself should be 0, and the day after should clip at 7 (next holiday
+    # is Ascension Day May 9, 12 days away).
+    idx = pd.DatetimeIndex(pd.date_range("2024-04-20", "2024-04-28", freq="D"))
+    result = compute_days_to_next_holiday(idx)
+    expected = [7, 6, 5, 4, 3, 2, 1, 0, 7]  # Apr 20..28, last day is post-King's Day, clipped
+    assert result.tolist() == expected
+
+
+def test_days_to_next_holiday_year_boundary():
+    # New Year's Day 2024 is Jan 1. Dec 31 2023 → 1 day to next holiday.
+    idx = pd.DatetimeIndex([
+        pd.Timestamp("2023-12-31"),
+        pd.Timestamp("2024-01-01"),
+    ])
+    result = compute_days_to_next_holiday(idx)
+    assert result.tolist() == [1, 0]
+
+
+def test_days_to_next_holiday_clip_value():
+    # Pick a date far from any holiday. April 14 2024 (Sunday) — next holiday is
+    # April 27, 13 days away. Should clip to 7.
+    idx = pd.DatetimeIndex([pd.Timestamp("2024-04-14")])
+    result = compute_days_to_next_holiday(idx)
+    assert result.tolist() == [7]
+
+
+def test_days_to_next_holiday_constant_within_a_day():
+    # All 24 hours of the same day must produce the same value (it's a date-level feature).
+    idx = pd.date_range("2024-04-26", "2024-04-26 23:00", freq="h")  # Apr 26 = 1 day to King's Day
+    result = compute_days_to_next_holiday(idx)
+    assert result.tolist() == [1.0] * 24

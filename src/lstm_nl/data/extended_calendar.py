@@ -64,3 +64,26 @@ def compute_hour_of_week_cyclic(local_index: pd.DatetimeIndex) -> tuple[np.ndarr
     how = local_index.hour.to_numpy() + 24 * local_index.dayofweek.to_numpy()
     angle = 2.0 * math.pi * how / 168.0
     return np.sin(angle), np.cos(angle)
+
+
+def compute_days_to_next_holiday(local_index: pd.DatetimeIndex, clip: int = 7) -> np.ndarray:
+    """For each timestamp, the number of days until the next NL public holiday.
+
+    The day itself counts as 0. Anything beyond `clip` days saturates at `clip`,
+    so the feature stays on a bounded scale. Date-level: all hours of the same
+    date produce the same value.
+
+    Returns a float64 array of the same length as `local_index`.
+    """
+    nl_holidays = holidays.country_holidays("NL")
+    # Cache lookups per unique date so we don't re-scan 24 times per day.
+    unique_dates = pd.unique(local_index.date)
+    cache: dict[date, float] = {}
+    for d in unique_dates:
+        for delta in range(clip + 1):
+            if (d + timedelta(days=delta)) in nl_holidays:
+                cache[d] = float(delta)
+                break
+        else:
+            cache[d] = float(clip)
+    return np.array([cache[d] for d in local_index.date], dtype=float)
