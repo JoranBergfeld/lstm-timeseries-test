@@ -56,6 +56,17 @@ BASE_FEATURE_COLUMNS: list[str] = [
 # DataFrame; downstream code can subset by selecting columns by name.
 FEATURE_COLUMNS: list[str] = BASE_FEATURE_COLUMNS + WEATHER_COLUMNS
 
+# Extended schema: legacy columns + 5 new calendar/temporal features.
+# Activated when build_features is called with extended_calendar=True.
+EXTENDED_BASE_FEATURE_COLUMNS: list[str] = BASE_FEATURE_COLUMNS + [
+    "is_weekend",
+    "how_sin",
+    "how_cos",
+    "days_to_next_holiday",
+    "is_school_holiday",
+]
+EXTENDED_FEATURE_COLUMNS: list[str] = EXTENDED_BASE_FEATURE_COLUMNS + WEATHER_COLUMNS
+
 # Columns we standardize (mean 0, std 1, fit on training data).
 # Keys are RAW input column names (what the scaler sees during fit); the load
 # column is named "load" in raw form and becomes "load_scaled" after scaling.
@@ -63,6 +74,7 @@ FEATURE_COLUMNS: list[str] = BASE_FEATURE_COLUMNS + WEATHER_COLUMNS
 STANDARDIZABLE_COLUMNS: list[str] = [
     "load",
     "daylight_hours",
+    "days_to_next_holiday",
     "temperature_2m",
     "shortwave_radiation",
     "cloud_cover",

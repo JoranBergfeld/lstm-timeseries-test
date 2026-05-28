@@ -7,7 +7,10 @@ import pytest
 
 from lstm_nl.data.features import (
     BASE_FEATURE_COLUMNS,
+    EXTENDED_BASE_FEATURE_COLUMNS,
+    EXTENDED_FEATURE_COLUMNS,
     FEATURE_COLUMNS,
+    STANDARDIZABLE_COLUMNS,
     WEATHER_COLUMNS,
     Scaler,
     build_features,
@@ -295,3 +298,32 @@ def test_scaler_fit_zero_std_raises():
     )
     with pytest.raises(ValueError, match="zero std"):
         Scaler.fit(df)
+
+
+def test_extended_base_columns_extend_legacy():
+    assert EXTENDED_BASE_FEATURE_COLUMNS[: len(BASE_FEATURE_COLUMNS)] == BASE_FEATURE_COLUMNS
+
+
+def test_extended_base_adds_five_new_columns():
+    new = EXTENDED_BASE_FEATURE_COLUMNS[len(BASE_FEATURE_COLUMNS):]
+    assert new == ["is_weekend", "how_sin", "how_cos", "days_to_next_holiday", "is_school_holiday"]
+
+
+def test_extended_full_columns_include_weather():
+    assert EXTENDED_FEATURE_COLUMNS == EXTENDED_BASE_FEATURE_COLUMNS + [
+        "temperature_2m", "shortwave_radiation", "cloud_cover", "wind_speed_10m", "precipitation",
+    ]
+
+
+def test_days_to_next_holiday_is_standardizable():
+    assert "days_to_next_holiday" in STANDARDIZABLE_COLUMNS
+
+
+def test_legacy_constants_unchanged():
+    # Back-compat regression test: old runs depend on these exact lists.
+    assert BASE_FEATURE_COLUMNS == [
+        "load_scaled", "baseline_scaled",
+        "hour_sin", "hour_cos", "dow_sin", "dow_cos", "month_sin", "month_cos",
+        "is_holiday", "daylight_hours",
+    ]
+    assert FEATURE_COLUMNS[: len(BASE_FEATURE_COLUMNS)] == BASE_FEATURE_COLUMNS
