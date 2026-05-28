@@ -1,9 +1,10 @@
+import math
 from datetime import date
 from pathlib import Path
 
 import pandas as pd
 
-from lstm_nl.data.extended_calendar import compute_is_weekend, load_school_holidays
+from lstm_nl.data.extended_calendar import compute_hour_of_week_cyclic, compute_is_weekend, load_school_holidays
 
 FIXTURE = Path(__file__).parent / "fixtures" / "test_school_holidays.json"
 
@@ -48,3 +49,34 @@ def test_is_weekend_hourly_resolution():
     idx = pd.date_range("2024-04-07", "2024-04-07 23:00", freq="h")
     result = compute_is_weekend(idx)
     assert result.tolist() == [1] * 24
+
+
+def test_hour_of_week_period_is_168():
+    # Same hour-of-week one week apart → identical (sin, cos)
+    idx = pd.DatetimeIndex([
+        pd.Timestamp("2024-04-01 09:00"),  # Monday
+        pd.Timestamp("2024-04-08 09:00"),  # Monday +7 days
+    ])
+    sin, cos = compute_hour_of_week_cyclic(idx)
+    assert math.isclose(sin[0], sin[1], abs_tol=1e-12)
+    assert math.isclose(cos[0], cos[1], abs_tol=1e-12)
+
+
+def test_hour_of_week_distinct_for_different_hours():
+    idx = pd.DatetimeIndex([
+        pd.Timestamp("2024-04-01 09:00"),  # Monday 09:00
+        pd.Timestamp("2024-04-02 09:00"),  # Tuesday 09:00
+        pd.Timestamp("2024-04-01 10:00"),  # Monday 10:00
+    ])
+    sin, cos = compute_hour_of_week_cyclic(idx)
+    # All three should have distinct (sin, cos) pairs
+    pairs = list(zip(sin.tolist(), cos.tolist()))
+    assert len(set(pairs)) == 3
+
+
+def test_hour_of_week_monday_midnight_is_zero_angle():
+    # Monday 00:00 → hour_of_week = 0 → (sin, cos) = (0, 1)
+    idx = pd.DatetimeIndex([pd.Timestamp("2024-04-01 00:00")])  # Monday
+    sin, cos = compute_hour_of_week_cyclic(idx)
+    assert math.isclose(sin[0], 0.0, abs_tol=1e-12)
+    assert math.isclose(cos[0], 1.0, abs_tol=1e-12)

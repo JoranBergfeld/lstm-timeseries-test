@@ -7,6 +7,7 @@ timezone conversion.
 from __future__ import annotations
 
 import json
+import math
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -49,3 +50,17 @@ def compute_is_weekend(local_index: pd.DatetimeIndex) -> np.ndarray:
     """
     dow = local_index.dayofweek.to_numpy()  # Mon=0..Sun=6
     return (dow >= 5).astype(np.int8)
+
+
+def compute_hour_of_week_cyclic(local_index: pd.DatetimeIndex) -> tuple[np.ndarray, np.ndarray]:
+    """Cyclic (sin, cos) encoding of hour-of-week with period 168.
+
+    hour_of_week = hour + 24 * dayofweek, where dayofweek is Mon=0..Sun=6.
+    Provides "Monday 09:00" as a single unique signal rather than forcing the
+    model to learn dow × hour interactions internally.
+
+    Returns (sin_values, cos_values), each a float64 numpy array.
+    """
+    how = local_index.hour.to_numpy() + 24 * local_index.dayofweek.to_numpy()
+    angle = 2.0 * math.pi * how / 168.0
+    return np.sin(angle), np.cos(angle)
