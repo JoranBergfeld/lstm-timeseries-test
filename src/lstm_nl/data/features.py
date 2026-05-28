@@ -233,11 +233,15 @@ def build_features(
     weather: pd.DataFrame | None = None,
     baseline: pd.Series | None = None,
     predict_deviations: bool = False,
+    extended_calendar: bool = False,
 ) -> pd.DataFrame:
     """Compute model-input features from hourly NL load.
 
-    Returns BASE_FEATURE_COLUMNS (10 cols) when weather is None,
-    FEATURE_COLUMNS (15 cols) when weather is provided.
+    Returns one of four shapes depending on flags:
+      - extended_calendar=False, weather=None  → BASE_FEATURE_COLUMNS (10 cols)
+      - extended_calendar=False, weather=df    → FEATURE_COLUMNS (15 cols)
+      - extended_calendar=True,  weather=None  → EXTENDED_BASE_FEATURE_COLUMNS (15 cols)
+      - extended_calendar=True,  weather=df    → EXTENDED_FEATURE_COLUMNS (20 cols)
 
     Weather: tz-aware UTC DataFrame with WEATHER_COLUMNS, reindexed onto df's
     index — missing timestamps become NaN (Dataset windowing skips them).
@@ -304,6 +308,25 @@ def build_features(
         "daylight_hours": daylight,
     }
 
+    if extended_calendar:
+        from lstm_nl.data.extended_calendar import (
+            compute_days_to_next_holiday,
+            compute_hour_of_week_cyclic,
+            compute_is_school_holiday,
+            compute_is_weekend,
+            load_school_holidays,
+        )
+        school_dates = load_school_holidays()
+        how_sin, how_cos = compute_hour_of_week_cyclic(local)
+        cols["is_weekend"] = compute_is_weekend(local)
+        cols["how_sin"] = how_sin
+        cols["how_cos"] = how_cos
+        cols["days_to_next_holiday"] = scaler.transform(
+            "days_to_next_holiday",
+            compute_days_to_next_holiday(local),
+        )
+        cols["is_school_holiday"] = compute_is_school_holiday(local, school_dates)
+
     if weather is not None:
         if weather.index.tz is None:
             raise ValueError("weather index must be tz-aware")
@@ -313,8 +336,8 @@ def build_features(
         weather_aligned = weather[WEATHER_COLUMNS].reindex(df.index)
         for c in WEATHER_COLUMNS:
             cols[c] = scaler.transform(c, weather_aligned[c].to_numpy(dtype=float))
-        output_cols = FEATURE_COLUMNS
+        output_cols = EXTENDED_FEATURE_COLUMNS if extended_calendar else FEATURE_COLUMNS
     else:
-        output_cols = BASE_FEATURE_COLUMNS
+        output_cols = EXTENDED_BASE_FEATURE_COLUMNS if extended_calendar else BASE_FEATURE_COLUMNS
 
     return pd.DataFrame(cols, index=df.index)[output_cols]

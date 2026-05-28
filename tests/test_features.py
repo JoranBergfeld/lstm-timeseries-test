@@ -359,3 +359,46 @@ def test_fit_scaler_extended_calendar_on_includes_days_to_next_holiday():
 def test_fit_scaler_extended_calendar_default_is_off():
     scaler = fit_scaler_for_training(_toy_load_df())
     assert "days_to_next_holiday" not in scaler.stats
+
+
+# ---------------------------------------------------------------------------
+# build_features: extended_calendar flag
+# ---------------------------------------------------------------------------
+
+def test_build_features_legacy_path_unchanged():
+    df = _toy_load_df()
+    scaler = fit_scaler_for_training(df)
+    feats = build_features(df, scaler=scaler)
+    assert list(feats.columns) == BASE_FEATURE_COLUMNS
+
+
+def test_build_features_extended_path_appends_five_columns():
+    df = _toy_load_df()
+    scaler = fit_scaler_for_training(df, extended_calendar=True)
+    feats = build_features(df, scaler=scaler, extended_calendar=True)
+    assert list(feats.columns) == EXTENDED_BASE_FEATURE_COLUMNS
+
+
+def test_build_features_extended_default_is_off():
+    df = _toy_load_df()
+    scaler = fit_scaler_for_training(df)
+    feats = build_features(df, scaler=scaler)  # no extended_calendar arg
+    assert list(feats.columns) == BASE_FEATURE_COLUMNS
+
+
+def test_build_features_extended_days_to_next_holiday_is_standardized():
+    # The values in the output should be z-scored (mean ~0 over training data).
+    df = _toy_load_df(n_days=365)  # one year — should cover several holidays
+    scaler = fit_scaler_for_training(df, extended_calendar=True)
+    feats = build_features(df, scaler=scaler, extended_calendar=True)
+    col = feats["days_to_next_holiday"]
+    # Mean should be near 0 (it's z-scored on this same data)
+    assert abs(col.mean()) < 0.1
+
+
+def test_build_features_extended_is_weekend_takes_two_values():
+    df = _toy_load_df(n_days=14)
+    scaler = fit_scaler_for_training(df, extended_calendar=True)
+    feats = build_features(df, scaler=scaler, extended_calendar=True)
+    assert set(feats["is_weekend"].unique()) <= {0, 1}
+    assert 0 in feats["is_weekend"].unique() and 1 in feats["is_weekend"].unique()
