@@ -113,10 +113,12 @@ def train_one_run(
         log.info("Weather: %d rows from %s", len(weather_df), cfg.weather_data_path)
 
     # Fit scaler stats for every standardizable feature on the training split only.
-    scaler = fit_scaler_for_training(train_raw, weather=weather_df)
+    scaler = fit_scaler_for_training(
+        train_raw, weather=weather_df, extended_calendar=cfg.extended_calendar
+    )
     log.info("Scaler fit on columns: %s", list(scaler.stats.keys()))
 
-    bf_kwargs = dict(scaler=scaler, weather=weather_df)
+    bf_kwargs = dict(scaler=scaler, weather=weather_df, extended_calendar=cfg.extended_calendar)
     if use_baseline:
         bf_kwargs["predict_deviations"] = cfg.predict_deviations
 

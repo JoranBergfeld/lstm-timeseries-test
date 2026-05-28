@@ -117,6 +117,7 @@ def forecast_next_window(
         weather=weather,
         baseline=window_baseline,
         predict_deviations=cfg.predict_deviations,
+        extended_calendar=cfg.extended_calendar,
     )
 
     # Subset to input_columns if the run was trained with a feature subset.
@@ -215,7 +216,7 @@ def evaluate_run_on_test_set(
         if weather_df.index.tz is None:
             weather_df.index = weather_df.index.tz_localize("UTC")
 
-    bf_kwargs = dict(scaler=scaler, weather=weather_df)
+    bf_kwargs = dict(scaler=scaler, weather=weather_df, extended_calendar=cfg.extended_calendar)
     if cfg.predict_deviations:
         bf_kwargs["predict_deviations"] = True
     test_feats = build_features(test_raw, baseline=test_raw.get("baseline"), **bf_kwargs)

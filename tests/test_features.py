@@ -402,3 +402,23 @@ def test_build_features_extended_is_weekend_takes_two_values():
     feats = build_features(df, scaler=scaler, extended_calendar=True)
     assert set(feats["is_weekend"].unique()) <= {0, 1}
     assert 0 in feats["is_weekend"].unique() and 1 in feats["is_weekend"].unique()
+
+
+def test_build_features_extended_with_weather():
+    """End-to-end shape check: extended_calendar=True + weather → 20 cols in canonical order."""
+    df = _toy_load_df()
+    n = len(df)
+    weather = pd.DataFrame(
+        {
+            "temperature_2m": np.linspace(0.0, 20.0, n),
+            "shortwave_radiation": np.linspace(0.0, 500.0, n),
+            "cloud_cover": np.linspace(10.0, 90.0, n),
+            "wind_speed_10m": np.linspace(1.0, 15.0, n),
+            "precipitation": np.linspace(0.0, 5.0, n),
+        },
+        index=df.index,
+    )
+    scaler = fit_scaler_for_training(df, weather=weather, extended_calendar=True)
+    feats = build_features(df, scaler=scaler, weather=weather, extended_calendar=True)
+    assert list(feats.columns) == EXTENDED_FEATURE_COLUMNS
+    assert len(feats) == len(df)
