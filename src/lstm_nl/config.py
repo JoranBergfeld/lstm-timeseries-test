@@ -52,6 +52,12 @@ class Config(BaseModel, extra="forbid"):
     # = calendar-only ablation that drops the load history from the input.
     input_features: list[str] | None = None
 
+    # When True, build_features appends 5 new calendar columns:
+    #   is_weekend, hour_sin, hour_cos, days_to_next_holiday, is_school_holiday
+    # Defaults to False so old runs (whose config.yaml does not contain this key)
+    # remain on the legacy feature schema and replay correctly.
+    extended_calendar: bool = False
+
     # Optional path to a weather Parquet (canonical format: tz-aware UTC index +
     # WEATHER_COLUMNS). When set, weather features are merged into the feature
     # DataFrame and FEATURE_COLUMNS (14 cols) become available to the model.

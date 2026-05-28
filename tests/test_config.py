@@ -93,3 +93,15 @@ def test_expand_sweep_single_axis():
     configs = expand_sweep(base, grid)
     assert len(configs) == 3
     assert sorted(c.hidden_dim for c in configs) == [32, 64, 128]
+
+
+def test_extended_calendar_defaults_false():
+    from lstm_nl.config import Config
+    cfg = Config(run_name="t")
+    assert cfg.extended_calendar is False
+
+
+def test_extended_calendar_can_be_set_true():
+    from lstm_nl.config import Config
+    cfg = Config(run_name="t", extended_calendar=True)
+    assert cfg.extended_calendar is True
