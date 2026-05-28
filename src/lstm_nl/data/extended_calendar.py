@@ -87,3 +87,19 @@ def compute_days_to_next_holiday(local_index: pd.DatetimeIndex, clip: int = 7) -
         else:
             cache[d] = float(clip)
     return np.array([cache[d] for d in local_index.date], dtype=float)
+
+
+def compute_is_school_holiday(
+    local_index: pd.DatetimeIndex,
+    school_holiday_dates: frozenset[date],
+) -> np.ndarray:
+    """Binary 0/1 array: 1 on dates present in the provided school-holiday set.
+
+    The caller passes the pre-loaded set (see load_school_holidays). Separating
+    loading from computation keeps this function pure and lets callers cache
+    the set across multiple build_features calls (train/val/test).
+    """
+    return np.array(
+        [1 if d in school_holiday_dates else 0 for d in local_index.date],
+        dtype=np.int8,
+    )

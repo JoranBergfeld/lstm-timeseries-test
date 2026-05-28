@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from lstm_nl.data.extended_calendar import compute_days_to_next_holiday, compute_hour_of_week_cyclic, compute_is_weekend, load_school_holidays
+from lstm_nl.data.extended_calendar import compute_days_to_next_holiday, compute_hour_of_week_cyclic, compute_is_school_holiday, compute_is_weekend, load_school_holidays
 
 FIXTURE = Path(__file__).parent / "fixtures" / "test_school_holidays.json"
 
@@ -115,3 +115,29 @@ def test_days_to_next_holiday_constant_within_a_day():
     idx = pd.date_range("2024-04-26", "2024-04-26 23:00", freq="h")  # Apr 26 = 1 day to King's Day
     result = compute_days_to_next_holiday(idx)
     assert result.tolist() == [1.0] * 24
+
+
+def test_is_school_holiday_uses_provided_set():
+    holiday_set = frozenset({date(2024, 8, 1), date(2024, 8, 2)})
+    idx = pd.DatetimeIndex([
+        pd.Timestamp("2024-08-01"),
+        pd.Timestamp("2024-08-02"),
+        pd.Timestamp("2024-08-03"),
+    ])
+    result = compute_is_school_holiday(idx, holiday_set)
+    assert result.tolist() == [1, 1, 0]
+
+
+def test_is_school_holiday_hourly_resolution():
+    holiday_set = frozenset({date(2024, 8, 1)})
+    idx = pd.date_range("2024-08-01", "2024-08-01 23:00", freq="h")
+    result = compute_is_school_holiday(idx, holiday_set)
+    assert result.tolist() == [1] * 24
+
+
+def test_is_school_holiday_empty_set_returns_zeros():
+    result = compute_is_school_holiday(
+        pd.DatetimeIndex([pd.Timestamp("2024-08-01")]),
+        frozenset(),
+    )
+    assert result.tolist() == [0]
