@@ -27,7 +27,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from lstm_nl.analysis.runs import list_runs, load_run  # noqa: E402
 from lstm_nl.data.combined import COMBINED_FILENAME, fetch_combined_load  # noqa: E402
+from lstm_nl.data.openmeteo import fetch_nl_weather  # noqa: E402
 from lstm_nl.data.preprocess import normalize_load_df  # noqa: E402
+
+WEATHER_FILENAME = "openmeteo_nl_weather.parquet"
 from lstm_nl.eval.forecast import forecast_next_window, load_run as load_trained_run  # noqa: E402
 
 load_dotenv()
@@ -212,7 +215,32 @@ elif page == "Forecast":
                     st.stop()
                 data = normalize_load_df(pd.read_parquet(DATA_PATH))
 
-            f = forecast_next_window(cfg=cfg, scaler=scaler, model=model, recent_load=data)
+            # Load (and optionally refresh) weather if the chosen run uses it.
+            weather_df = None
+            if cfg.weather_data_path:
+                wp = Path(cfg.weather_data_path)
+                if refresh:
+                    with st.spinner("Fetching latest weather..."):
+                        weather_df = fetch_nl_weather(
+                            cache_path=wp,
+                            start=pd.Timestamp("2015-01-01", tz="UTC"),
+                            end=pd.Timestamp.utcnow().floor("h"),
+                        )
+                elif wp.exists():
+                    weather_df = pd.read_parquet(wp)
+                    if weather_df.index.tz is None:
+                        weather_df.index = weather_df.index.tz_localize("UTC")
+                else:
+                    st.warning(
+                        f"This run uses weather features but {wp} doesn't exist. "
+                        f"Run `python scripts/fetch_data.py --with-weather` first."
+                    )
+                    st.stop()
+
+            f = forecast_next_window(
+                cfg=cfg, scaler=scaler, model=model,
+                recent_load=data, weather=weather_df,
+            )
             fig = go.Figure()
             ctx = data.iloc[-168:]
             fig.add_scatter(x=ctx.index, y=ctx["load"], mode="lines", name="recent (actual)")

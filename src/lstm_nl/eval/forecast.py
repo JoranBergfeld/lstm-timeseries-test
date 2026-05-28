@@ -61,11 +61,22 @@ def forecast_next_window(
     scaler: Scaler,
     model: LSTMForecaster,
     recent_load: pd.DataFrame,
+    weather: pd.DataFrame | None = None,
 ) -> Forecast:
-    """`recent_load`: DataFrame with column 'load', UTC index, AT LEAST `cfg.input_seq_len` hourly rows.
+    """Produce the next-`forecast_horizon` forecast from a trained run.
 
-    The last `cfg.input_seq_len` rows become the input window. Returns predictions
-    in original MW units for the next `cfg.forecast_horizon` hours.
+    Args:
+        cfg: the run's Config (drives which features the model expects).
+        scaler: the run's Scaler.
+        model: the loaded LSTMForecaster.
+        recent_load: DataFrame with column 'load', UTC index. Must contain at
+            least cfg.input_seq_len hourly rows, plus cfg.baseline_n_weeks*168
+            extra rows of history if the run uses a baseline.
+        weather: optional weather DataFrame (required if cfg.weather_data_path
+            is set). Must cover the input window and the forecast horizon.
+
+    Returns Forecast with predicted_mw in original MW units, correctly inverse-
+    scaled including deviation-mode baseline-add-back when applicable.
     """
     if recent_load.index.tz is None:
         recent_load = recent_load.copy()
@@ -75,16 +86,80 @@ def forecast_next_window(
             f"need at least {cfg.input_seq_len} hourly rows, got {len(recent_load)}"
         )
 
-    window = recent_load.iloc[-cfg.input_seq_len :]
-    feats = build_features(window, scaler=scaler)
-    x = torch.from_numpy(feats.to_numpy(dtype=np.float32)).unsqueeze(0)  # (1, T, 8)
-    with torch.no_grad():
-        pred_scaled = model(x).squeeze(0).numpy()  # (forecast_horizon,)
-    predicted_mw = pred_scaled * scaler.load_std + scaler.load_mean
+    # Compute seasonal baseline if the run uses one. We need it for two reasons:
+    # (1) as an input feature (baseline_scaled), (2) to inverse-scale the
+    # forecast in deviation mode. To get baseline values for the FUTURE 24h, we
+    # use same-hour-of-week lookback into recent_load (which extends into the past).
+    last_ts = recent_load.index[-1]
+    target_ts = pd.date_range(
+        last_ts + pd.Timedelta(hours=1), periods=cfg.forecast_horizon, freq="h", tz="UTC",
+    )
+    baseline_series: pd.Series | None = None
+    target_baseline_mw: torch.Tensor | None = None
+    if cfg.baseline_n_weeks > 0:
+        # Extend the index to cover the forecast horizon, so baseline can be
+        # computed for both the input window and the target horizon.
+        extended_idx = recent_load.index.append(target_ts)
+        extended_load = recent_load["load"].reindex(extended_idx)
+        baseline_series = compute_hourofweek_baseline(
+            extended_load, n_weeks=cfg.baseline_n_weeks
+        )
+        if cfg.predict_deviations:
+            target_baseline_values = baseline_series.reindex(target_ts).to_numpy(dtype=np.float32)
+            target_baseline_mw = torch.from_numpy(target_baseline_values)
 
-    last_ts = window.index[-1]
-    target = pd.date_range(last_ts + pd.Timedelta(hours=1), periods=cfg.forecast_horizon, freq="h", tz="UTC")
-    return Forecast(generated_at=last_ts, target_hours=target, predicted_mw=predicted_mw)
+    window = recent_load.iloc[-cfg.input_seq_len:]
+    window_baseline = baseline_series.reindex(window.index) if baseline_series is not None else None
+
+    feats = build_features(
+        window,
+        scaler=scaler,
+        weather=weather,
+        baseline=window_baseline,
+        predict_deviations=cfg.predict_deviations,
+    )
+
+    # Subset to input_columns if the run was trained with a feature subset.
+    if cfg.input_features:
+        feats = feats[cfg.input_features]
+
+    # Forward-fill short tail gaps. Weather sources (Open-Meteo, KNMI) typically
+    # lag real-time by a few hours; without this, the trailing rows have NaN
+    # weather and predictions become NaN. Tail gaps up to 24h are filled from
+    # the last observed value — fine for slow-changing weather, but raise if
+    # the gap is larger (indicates a real data freshness problem).
+    nan_tail = feats.isna().any(axis=1).to_numpy()
+    tail_gap = 0
+    for i in range(len(nan_tail) - 1, -1, -1):
+        if nan_tail[i]:
+            tail_gap += 1
+        else:
+            break
+    if tail_gap > 0:
+        if tail_gap > 24:
+            raise ValueError(
+                f"input window has {tail_gap} trailing NaN rows — refresh source data"
+            )
+        feats = feats.ffill()
+
+    x = torch.from_numpy(feats.to_numpy(dtype=np.float32)).unsqueeze(0)
+    with torch.no_grad():
+        pred_scaled = model(x).squeeze(0)
+
+    # Inverse scale: standard mode uses load_mean as constant offset; deviation
+    # mode uses the per-timestamp baseline_mw of the target horizon.
+    pred_mw_tensor = inverse_scale_load(
+        pred_scaled,
+        load_mean=scaler.load_mean,
+        load_std=scaler.load_std,
+        baseline_mw=target_baseline_mw,
+    )
+
+    return Forecast(
+        generated_at=last_ts,
+        target_hours=target_ts,
+        predicted_mw=pred_mw_tensor.numpy(),
+    )
 
 
 @dataclass
