@@ -1,0 +1,34 @@
+# Combine the two winners: wider architecture + weather features.
+# Compare against `wider_hidden` (best architecture-only) and `weather_scaled`
+# (baseline + weather). Expect MAPE in the 4.0-4.2% range if effects add cleanly.
+run_name: wider_with_weather
+tags: [combined, weather]
+seed: 42
+
+# From wider_hidden
+hidden_dim: 256
+n_layers: 2
+dropout: 0.1
+input_seq_len: 168
+forecast_horizon: 24
+
+optimizer: adamw
+learning_rate: 0.001
+weight_decay: 0.00001
+lr_scheduler: plateau
+lr_scheduler_factor: 0.5
+lr_scheduler_patience: 3
+batch_size: 128
+n_epochs: 50
+early_stopping_patience: 7
+gradient_clip_norm: 1.0
+loss_function: mse
+
+dataloader_num_workers: 4
+
+# From weather_scaled
+weather_data_path: data/raw/openmeteo_nl_weather.parquet
+
+train_start: "2015-01-01"
+train_end: "2023-01-01"
+val_end: "2024-01-01"
