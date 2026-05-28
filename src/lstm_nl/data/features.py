@@ -180,6 +180,7 @@ def fit_scaler_for_training(
     train_load: pd.DataFrame,
     *,
     weather: pd.DataFrame | None = None,
+    extended_calendar: bool = False,
     latitude: float = _DEFAULT_LATITUDE,
 ) -> Scaler:
     """Fit a Scaler on every standardizable feature derivable from the training data.
@@ -188,6 +189,7 @@ def fit_scaler_for_training(
       from train_load's index in local NL time).
     - If `weather` is provided, also fits each column in WEATHER_COLUMNS.
       Only timestamps overlapping `train_load.index` contribute to the fit.
+    - If extended_calendar=True, also fits "days_to_next_holiday".
 
     This is the recommended entry point for the training loop: pass the training
     split (raw load + raw weather) and get back a scaler ready for build_features().
@@ -215,6 +217,10 @@ def fit_scaler_for_training(
         weather_aligned = weather[WEATHER_COLUMNS].reindex(train_load.index)
         for c in WEATHER_COLUMNS:
             fit_df[c] = weather_aligned[c].to_numpy(dtype=float)
+
+    if extended_calendar:
+        from lstm_nl.data.extended_calendar import compute_days_to_next_holiday
+        fit_df["days_to_next_holiday"] = compute_days_to_next_holiday(local)
 
     columns_to_fit = [c for c in STANDARDIZABLE_COLUMNS if c in fit_df.columns]
     return Scaler.fit(fit_df, columns=columns_to_fit)

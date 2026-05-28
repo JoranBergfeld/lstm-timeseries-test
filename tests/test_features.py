@@ -327,3 +327,35 @@ def test_legacy_constants_unchanged():
         "is_holiday", "daylight_hours",
     ]
     assert FEATURE_COLUMNS[: len(BASE_FEATURE_COLUMNS)] == BASE_FEATURE_COLUMNS
+
+
+# ---------------------------------------------------------------------------
+# fit_scaler_for_training: extended_calendar flag
+# ---------------------------------------------------------------------------
+
+from lstm_nl.data.features import fit_scaler_for_training
+
+
+def _toy_load_df(n_days: int = 60) -> pd.DataFrame:
+    idx = pd.date_range("2024-01-01", periods=n_days * 24, freq="h", tz="UTC")
+    # Simple load pattern with non-zero variance
+    load = 10_000 + 1_000 * (idx.hour - 12)
+    return pd.DataFrame({"load": load}, index=idx)
+
+
+def test_fit_scaler_extended_calendar_off_omits_days_to_next_holiday():
+    scaler = fit_scaler_for_training(_toy_load_df(), extended_calendar=False)
+    assert "days_to_next_holiday" not in scaler.stats
+
+
+def test_fit_scaler_extended_calendar_on_includes_days_to_next_holiday():
+    scaler = fit_scaler_for_training(_toy_load_df(), extended_calendar=True)
+    assert "days_to_next_holiday" in scaler.stats
+    mean, std = scaler.stats["days_to_next_holiday"]
+    assert 0.0 <= mean <= 7.0
+    assert std > 0.0
+
+
+def test_fit_scaler_extended_calendar_default_is_off():
+    scaler = fit_scaler_for_training(_toy_load_df())
+    assert "days_to_next_holiday" not in scaler.stats
