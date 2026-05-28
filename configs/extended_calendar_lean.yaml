@@ -1,0 +1,70 @@
+# Ablation of extended_calendar_best: keep ONLY days_to_next_holiday
+# as the new feature. Drops the three redundant calendar features
+# (is_weekend, how_sin, how_cos — covered by existing dow_sin/cos +
+# hour_sin/cos) and is_school_holiday (distribution shift between
+# train pre-2022 and val/test 2022+ due to missing herfst/voorjaar
+# advisory dates in earlier years).
+#
+# Hypothesis: if extended_calendar_best regressed because of the
+# redundant + shift-affected features rather than because the LSTM
+# ceiling is reached, this lean version should match or beat the
+# 4.15% baseline (wider_weather_deviation_aug, no extended_calendar).
+run_name: extended_calendar_lean
+tags: [combined, weather, deviation, augmentation, ablation]
+seed: 42
+extended_calendar: true
+
+# Subset the 20 extended columns down to legacy 15 + days_to_next_holiday only.
+input_features:
+  - load_scaled
+  - baseline_scaled
+  - hour_sin
+  - hour_cos
+  - dow_sin
+  - dow_cos
+  - month_sin
+  - month_cos
+  - is_holiday
+  - daylight_hours
+  - days_to_next_holiday
+  - temperature_2m
+  - shortwave_radiation
+  - cloud_cover
+  - wind_speed_10m
+  - precipitation
+
+# Architecture (from wider_hidden)
+hidden_dim: 256
+n_layers: 2
+dropout: 0.1
+input_seq_len: 168
+forecast_horizon: 24
+
+optimizer: adamw
+learning_rate: 0.001
+weight_decay: 0.00001
+lr_scheduler: plateau
+lr_scheduler_factor: 0.5
+lr_scheduler_patience: 3
+batch_size: 128
+n_epochs: 50
+early_stopping_patience: 10
+gradient_clip_norm: 1.0
+loss_function: mse
+
+dataloader_num_workers: 4
+
+# Weather + seasonal baseline + deviation target
+weather_data_path: data/raw/openmeteo_nl_weather.parquet
+predict_deviations: true
+baseline_n_weeks: 4
+
+# Augmentation (matches extended_calendar_best)
+window_stride: 1
+multiplicative_jitter: 0.02
+load_noise_std: 0.01
+mixup_alpha: 0.1
+
+train_start: "2015-01-01"
+train_end: "2023-01-01"
+val_end: "2024-01-01"
