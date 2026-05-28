@@ -1,7 +1,9 @@
 from datetime import date
 from pathlib import Path
 
-from lstm_nl.data.extended_calendar import load_school_holidays
+import pandas as pd
+
+from lstm_nl.data.extended_calendar import compute_is_weekend, load_school_holidays
 
 FIXTURE = Path(__file__).parent / "fixtures" / "test_school_holidays.json"
 
@@ -25,3 +27,24 @@ def test_load_school_holidays_default_path_loads_real_file():
     assert len(dates) > 0
     # A 2024 summer break date should be present
     assert date(2024, 8, 1) in dates
+
+
+def test_is_weekend_weekdays_are_zero():
+    # Monday through Friday, 2024 (Apr 1 is a Monday)
+    idx = pd.DatetimeIndex(pd.date_range("2024-04-01", "2024-04-05", freq="D"))
+    result = compute_is_weekend(idx)
+    assert result.tolist() == [0, 0, 0, 0, 0]
+
+
+def test_is_weekend_saturday_and_sunday_are_one():
+    # Apr 6 Sat, Apr 7 Sun
+    idx = pd.DatetimeIndex(pd.date_range("2024-04-06", "2024-04-07", freq="D"))
+    result = compute_is_weekend(idx)
+    assert result.tolist() == [1, 1]
+
+
+def test_is_weekend_hourly_resolution():
+    # Sunday Apr 7 hourly: all 24 hours should be 1
+    idx = pd.date_range("2024-04-07", "2024-04-07 23:00", freq="h")
+    result = compute_is_weekend(idx)
+    assert result.tolist() == [1] * 24

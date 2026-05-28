@@ -39,3 +39,13 @@ def load_school_holidays(path: Path | str | None = None) -> frozenset[date]:
             dates.add(d)
             d += timedelta(days=1)
     return frozenset(dates)
+
+
+def compute_is_weekend(local_index: pd.DatetimeIndex) -> np.ndarray:
+    """Binary 0/1 array: 1 on Saturday and Sunday (in the provided local time).
+
+    The caller is responsible for converting to local time before calling.
+    Returns int8 array of the same length as `local_index`.
+    """
+    dow = local_index.dayofweek.to_numpy()  # Mon=0..Sun=6
+    return (dow >= 5).astype(np.int8)
