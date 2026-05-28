@@ -1,0 +1,47 @@
+# The combined hypothesis: deviation reframing + augmentation.
+# Deviation prediction (from wider_weather_deviation) frees model capacity
+# from re-discovering calendar patterns. Augmentation (MixUp + jitter + stride
+# + noise) prevents the train-loss collapse we observed in all prior runs.
+# If both diagnoses are right, this is the run that finally beats wider_hidden's
+# 4.30% MAPE.
+run_name: extended_calendar_best
+tags: [combined, weather, deviation, augmentation]
+seed: 42
+extended_calendar: true
+
+# Architecture (from wider_hidden)
+hidden_dim: 256
+n_layers: 2
+dropout: 0.1
+input_seq_len: 168
+forecast_horizon: 24
+
+optimizer: adamw
+learning_rate: 0.001
+weight_decay: 0.00001
+lr_scheduler: plateau
+lr_scheduler_factor: 0.5
+lr_scheduler_patience: 3
+batch_size: 128
+n_epochs: 50
+early_stopping_patience: 10  # give aug training more runway before declaring plateau
+gradient_clip_norm: 1.0
+loss_function: mse
+
+dataloader_num_workers: 4
+
+# Weather + seasonal baseline + deviation target
+weather_data_path: data/raw/openmeteo_nl_weather.parquet
+predict_deviations: true
+baseline_n_weeks: 4
+
+# Augmentation (milder than the over-regularized wider_weather_aug — keep stride=1
+# this time and rely on MixUp + light jitter to prevent train-loss collapse).
+window_stride: 1
+multiplicative_jitter: 0.02
+load_noise_std: 0.01
+mixup_alpha: 0.1
+
+train_start: "2015-01-01"
+train_end: "2023-01-01"
+val_end: "2024-01-01"
