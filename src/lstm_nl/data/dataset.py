@@ -8,7 +8,11 @@ import pandas as pd
 import torch
 from torch.utils.data import Dataset
 
-from .features import FEATURE_COLUMNS
+from .features import EXTENDED_FEATURE_COLUMNS, FEATURE_COLUMNS
+
+# Superset of all known feature columns (extended_calendar=True schema).
+# Used for validation so the dataset accepts both base and extended features.
+_ALL_FEATURE_COLUMNS = EXTENDED_FEATURE_COLUMNS
 
 LOAD_COL = "load_scaled"
 
@@ -66,14 +70,16 @@ class LoadWindowDataset(Dataset):
         multiplicative_jitter: float = 0.0,
         load_noise_std: float = 0.0,
     ):
-        # Accept any subset of FEATURE_COLUMNS in canonical order.
+        # Accept any subset of FEATURE_COLUMNS (or EXTENDED_FEATURE_COLUMNS) in
+        # canonical order.  _ALL_FEATURE_COLUMNS is the superset so both base
+        # and extended schemas are accepted here.
         feat_cols = list(feats.columns)
-        unknown = [c for c in feat_cols if c not in FEATURE_COLUMNS]
+        unknown = [c for c in feat_cols if c not in _ALL_FEATURE_COLUMNS]
         if unknown:
             raise ValueError(
                 f"feature columns {unknown} are not in canonical FEATURE_COLUMNS"
             )
-        canonical_positions = [FEATURE_COLUMNS.index(c) for c in feat_cols]
+        canonical_positions = [_ALL_FEATURE_COLUMNS.index(c) for c in feat_cols]
         if canonical_positions != sorted(canonical_positions):
             raise ValueError(
                 f"feature columns must be in canonical order; got {feat_cols}"
