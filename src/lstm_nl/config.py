@@ -53,7 +53,7 @@ class Config(BaseModel, extra="forbid"):
     input_features: list[str] | None = None
 
     # When True, build_features appends 5 new calendar columns:
-    #   is_weekend, hour_sin, hour_cos, days_to_next_holiday, is_school_holiday
+    #   is_weekend, how_sin, how_cos, days_to_next_holiday, is_school_holiday
     # Defaults to False so old runs (whose config.yaml does not contain this key)
     # remain on the legacy feature schema and replay correctly.
     extended_calendar: bool = False
