@@ -219,11 +219,6 @@ The journey from a 4.66% baseline to a 3.97% ensemble revealed several interesti
 
 ---
 
-## Acknowledgements
+## Notes
 
-Built as part of a deliberate "from-scratch" learning project. The design and implementation plan live in `docs/superpowers/`. The original spec was written before any code was committed; what's here is faithful to that spec with two notable additions discovered during iteration:
-
-- **Multi-source data layer** (Energy-Charts + ENTSO-E + Open-Meteo) — added because the ENTSO-E API requires email approval, which would have blocked the project for days.
-- **Deviation prediction + augmentation stack** — added after extensive iteration revealed all single-config tuning was hitting the same 4.30% ceiling.
-
-The model class (vanilla LSTM) is deliberately one generation behind state-of-the-art (Transformer-based and N-BEATS-style models would likely achieve ~3% MAPE on this same data). The educational goal was understanding LSTMs, not winning the forecasting leaderboard.
+Built as a deliberate "from-scratch" learning project. The model class (vanilla LSTM) is one generation behind state-of-the-art for time-series forecasting — Transformer-based and N-BEATS-style models would likely achieve ~3% MAPE on this same data. The educational goal was understanding LSTMs, not winning the forecasting leaderboard.
